@@ -1,6 +1,7 @@
 plugins {
     id 'java-library'
     id 'io.freefair.lombok' version "$plugin_lombok_version"
+    id 'com.vanniktech.maven.publish' version "$maven_publish_version"
 }
 
 group = maven_group
@@ -32,8 +33,6 @@ dependencies {
 java {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
-    withSourcesJar()
-    withJavadocJar()
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -72,4 +71,38 @@ tasks.register('benchmark', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'net.flectone.minimessage.benchmark.MiniMessageBenchmark'
     jvmArgs '-Xms512m', '-Xmx512m', '-Dfile.encoding=UTF-8'
+}
+
+mavenPublishing {
+    publishToMavenCentral(true)
+    signAllPublications()
+
+    coordinates(maven_group, "flectoneminimessage", project_version)
+
+    pom {
+        name = "FlectoneMiniMessage"
+        description = "Fast, low-allocation MiniMessage template engine and legacy color converter for Adventure 5.2+"
+        url = "https://github.com/TheFaser/FlectoneMiniMessage"
+
+        licenses {
+            license {
+                name = "MIT License"
+                url = "https://opensource.org/license/mit/"
+            }
+        }
+
+        developers {
+            developer {
+                id = "TheFaser"
+                name = "TheFaser"
+                email = "artem.mochalin11@gmail.com"
+            }
+        }
+
+        scm {
+            connection = "scm:git:https://github.com/TheFaser/FlectoneMiniMessage.git"
+            developerConnection = "scm:git:ssh://github.com/TheFaser/FlectoneMiniMessage.git"
+            url = "https://github.com/TheFaser/FlectoneMiniMessage"
+        }
+    }
 }

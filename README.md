@@ -46,6 +46,44 @@ Run the benchmark locally:
 ./gradlew benchmark
 ```
 
+## Installation
+
+Available on Maven Central:
+
+**Gradle (Groovy):**
+
+```groovy
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'net.flectone:flectoneminimessage:1.0.0'
+}
+```
+
+**Gradle (Kotlin):**
+
+```kotlin
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("net.flectone:flectoneminimessage:1.0.0")
+}
+```
+
+**Maven:**
+
+```xml
+<dependency>
+    <groupId>net.flectone</groupId>
+    <artifactId>flectoneminimessage</artifactId>
+    <version>1.0.0</version>
+</dependency>
+```
+
 ## Quick Start
 
 ### 1. Basic deserialize and serialize

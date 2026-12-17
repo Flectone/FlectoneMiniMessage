@@ -40,7 +40,7 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Build, test, and generate Javadoc
-        run: ./gradlew check javadoc jar sourcesJar javadocJar --console=plain
+        run: ./gradlew check javadoc jar sourcesJar plainJavadocJar --console=plain
 
       - name: Upload artifacts
         if: matrix.java == '25'
