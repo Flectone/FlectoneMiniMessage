@@ -1,0 +1,75 @@
+plugins {
+    id 'java-library'
+    id 'io.freefair.lombok' version "$plugin_lombok_version"
+}
+
+group = maven_group
+version = project_version
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    api "net.kyori:adventure-api:$adventure_version"
+    api "net.kyori:adventure-text-minimessage:$adventure_version"
+    compileOnly "org.jspecify:jspecify:$jspecify_version"
+    compileOnly "org.projectlombok:lombok:$lombok_version"
+    annotationProcessor "org.projectlombok:lombok:$lombok_version"
+
+    testImplementation "org.jspecify:jspecify:$jspecify_version"
+    testImplementation "net.kyori:adventure-text-serializer-gson:$adventure_version"
+    testImplementation "net.kyori:adventure-text-serializer-plain:$adventure_version"
+    testImplementation "net.kyori:adventure-text-serializer-legacy:$adventure_version"
+    testImplementation platform("org.junit:junit-bom:$junit_version")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+
+    testImplementation "org.openjdk.jmh:jmh-core:$jmh_version"
+    testAnnotationProcessor "org.openjdk.jmh:jmh-generator-annprocess:$jmh_version"
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+    withSourcesJar()
+    withJavadocJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = java_version.toInteger()
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.encoding = 'UTF-8'
+    options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat = 'full'
+        showStandardStreams = true
+    }
+    afterSuite { desc, result ->
+        if (desc.className && !desc.parent?.className) {
+            def timeMs = result.endTime - result.startTime
+            println String.format("  %-32s %3d tests (%3d passed, %d failed, %d skipped) in %dms",
+                    desc.className.substring(desc.className.lastIndexOf('.') + 1),
+                    result.testCount, result.successfulTestCount, result.failedTestCount, result.skippedTestCount, timeMs)
+        } else if (!desc.parent) {
+            def timeMs = result.endTime - result.startTime
+            println "\nTest Summary: ${result.resultType} (${result.testCount} tests, ${result.successfulTestCount} passed, ${result.failedTestCount} failed, ${result.skippedTestCount} skipped) in ${timeMs}ms"
+        }
+    }
+}
+
+tasks.register('benchmark', JavaExec) {
+    group = 'verification'
+    description = 'Runs JMH CPU and GC allocation benchmarks comparing Adventure MiniMessage vs FlectoneMiniMessage.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'net.flectone.minimessage.benchmark.MiniMessageBenchmark'
+    jvmArgs '-Xms512m', '-Xmx512m', '-Dfile.encoding=UTF-8'
+}
