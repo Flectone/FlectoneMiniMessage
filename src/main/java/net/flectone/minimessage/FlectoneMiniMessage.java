@@ -6,11 +6,11 @@ import lombok.experimental.Accessors;
 import net.flectone.minimessage.converter.ComponentConverter;
 import net.flectone.minimessage.converter.LegacyColorConverter;
 import net.flectone.minimessage.tag.LazyTagResolver;
-import net.flectone.minimessage.tag.StandardTag;
 import net.flectone.minimessage.tag.StandardTagIndex;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.Context;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.minimessage.ParsingException;
 import net.kyori.adventure.text.minimessage.tag.Tag;
 import net.kyori.adventure.text.minimessage.tag.resolver.ArgumentQueue;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
@@ -19,29 +19,81 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
 /**
  * High-performance compiled MiniMessage engine with built-in legacy color conversion,
- * zero-compaction rendering, and Adventure 5.2 compatibility.
+ * zero-compaction rendering, profile-guided multi-tier JIT compilation, and Adventure 5.2 compatibility.
  */
 public final class FlectoneMiniMessage {
 
     private static final String CONTEXT_TAG = "__flectone_minimessage_context__";
+    private static final int MAX_LEGACY_CACHE_SIZE = 4096;
     private static final FlectoneMiniMessage INSTANCE = builder().build();
 
     private final MiniMessage fallbackMiniMessage;
     private final MiniMessage serializerMiniMessage;
     private final TagResolver defaultTags;
+    final int defaultFastMask;
     @Getter
     @Accessors(fluent = true)
     private final LegacyColorConverter legacyConverter;
     private final TemplateCache templateCache;
+    private final @Nullable ConcurrentHashMap<String, CompiledTemplate> legacyTemplateCache;
     private final RenderOptions defaultOptions;
     private final Context context;
     private final Function<String, CompiledTemplate> compiler = this::compile;
-    private final ThreadLocal<TagResolver> currentResolver = new ThreadLocal<>();
+    private final ThreadLocal<ResolverSlot> resolverSlot = ThreadLocal.withInitial(ResolverSlot::new);
+    private final Set<String> knownDefaultModifyingTags = ConcurrentHashMap.newKeySet(4);
+    private volatile String @NonNull [] knownModifyingPrefixes = new String[0];
+
+    static final class ResolverSlot {
+        @Nullable TagResolver base;
+        @Nullable TagResolver extra;
+
+        @Nullable Tag resolve(@NonNull String name, @NonNull ArgumentQueue arguments, @NonNull Context ctx) throws ParsingException {
+            ParsingException thrown = null;
+            TagResolver e = this.extra;
+            if (e != null && e != TagResolver.empty() && e.has(name)) {
+                try {
+                    Tag tag = e.resolve(name, arguments, ctx);
+                    if (tag != null) return tag;
+                } catch (ParsingException ex) {
+                    arguments.reset();
+                    thrown = ex;
+                }
+            }
+
+            TagResolver b = this.base;
+            if (b != null && b != TagResolver.empty() && b.has(name)) {
+                try {
+                    Tag tag = b.resolve(name, arguments, ctx);
+                    if (tag != null) return tag;
+                } catch (ParsingException ex) {
+                    arguments.reset();
+                    if (thrown == null) {
+                        thrown = ex;
+                    } else {
+                        thrown.addSuppressed(ex);
+                    }
+                }
+            }
+
+            if (thrown != null) {
+                throw thrown;
+            }
+            return null;
+        }
+
+        boolean has(@NonNull String name) {
+            TagResolver e = this.extra;
+            if (e != null && e != TagResolver.empty() && e.has(name)) return true;
+            TagResolver b = this.base;
+            return b != null && b != TagResolver.empty() && b.has(name);
+        }
+    }
 
     @Builder
     private FlectoneMiniMessage(@Nullable MiniMessage miniMessage,
@@ -50,6 +102,7 @@ public final class FlectoneMiniMessage {
                                 @Nullable TemplateCache templateCache,
                                 @Nullable RenderOptions defaultOptions) {
         this.defaultTags = tags != null ? tags : StandardTags.defaults();
+        this.defaultFastMask = StandardTagIndex.fastStandardTagsMask(this.defaultTags);
         this.fallbackMiniMessage = miniMessage != null
                 ? miniMessage
                 : MiniMessage.builder().tags(TagResolver.empty()).build();
@@ -58,6 +111,9 @@ public final class FlectoneMiniMessage {
                 : MiniMessage.builder().tags(this.defaultTags).build();
         this.legacyConverter = legacyConverter != null ? legacyConverter : LegacyColorConverter.DEFAULT;
         this.templateCache = templateCache != null ? templateCache : TemplateCache.bounded(4096);
+        this.legacyTemplateCache = this.templateCache == TemplateCache.none()
+                ? null
+                : new ConcurrentHashMap<>(128);
         this.defaultOptions = defaultOptions != null ? defaultOptions : RenderOptions.DEFAULT;
         this.context = captureContext();
     }
@@ -154,7 +210,38 @@ public final class FlectoneMiniMessage {
     public @NonNull Component deserialize(@NonNull String message, @NonNull TagResolver resolver, @NonNull RenderOptions options) {
         if (message.isEmpty()) return Component.empty();
 
-        String prepared = prepareInput(message, options);
+        if (options.legacyColors()) {
+            ConcurrentHashMap<String, CompiledTemplate> legacyCache = this.legacyTemplateCache;
+            if (legacyCache != null) {
+                CompiledTemplate cached = legacyCache.get(message);
+                if (cached != null) {
+                    return deserialize(cached, resolver, options);
+                }
+                String prepared = legacyConverter.convert(message);
+                CompiledTemplate compiled = compile(prepared);
+                if (legacyCache.size() >= MAX_LEGACY_CACHE_SIZE) {
+                    legacyCache.clear();
+                }
+                legacyCache.put(message, compiled);
+                return deserialize(compiled, resolver, options);
+            }
+            return deserialize(compile(legacyConverter.convert(message)), resolver, options);
+        }
+
+        String prepared = message.indexOf('§') >= 0 ? message.replace('§', '&') : message;
+
+        // Fast-bail for uncached strings known to contain a Modifying tag from defaultTags
+        String[] modPrefixes = this.knownModifyingPrefixes;
+        if (modPrefixes.length > 0 && resolver == TagResolver.empty()) {
+            CompiledTemplate cached = templateCache.getIfPresent(prepared);
+            if (cached != null) {
+                return deserialize(cached, resolver, options);
+            }
+            if (containsAnyModifyingTag(prepared, modPrefixes)) {
+                return fallbackDeserialize(prepared, defaultTags, options);
+            }
+        }
+
         return deserialize(compile(prepared), resolver, options);
     }
 
@@ -171,31 +258,98 @@ public final class FlectoneMiniMessage {
             return template.plainComponent;
         }
 
+        JitRunner runner = template.jitRunner;
+        if (runner != null) {
+            return runner.render(this, resolver, options);
+        }
+
+        return deserializeInterpreted(template, resolver, options, true);
+    }
+
+    @NonNull Component deserializeAfterTrap(@NonNull CompiledTemplate template,
+                                            @NonNull TagResolver resolver,
+                                            @NonNull RenderOptions options,
+                                            @NonNull TrapReason reason) {
+        return deserializeInterpreted(template, resolver, options, false);
+    }
+
+    private @NonNull Component deserializeInterpreted(@NonNull CompiledTemplate template,
+                                                      @NonNull TagResolver resolver,
+                                                      @NonNull RenderOptions options,
+                                                      boolean allowProfileAndPromote) {
+        TemplateProfile profile = template.profile;
+        boolean collectProfile = false;
+        if (allowProfileAndPromote) {
+            if (profile == null) {
+                if (++template.hits >= TemplateJitCompiler.PROFILE_START_THRESHOLD) {
+                    profile = template.getOrCreateProfile();
+                }
+            }
+            if (profile != null && profile.tier == JitTier.INTERPRETER) {
+                collectProfile = true;
+                profile.recordOptions(options);
+                int inv = ++profile.invocations;
+                if (inv == TemplateJitCompiler.COMPILE_THRESHOLD && !profile.compileInFlight) {
+                    TemplateJitCompiler.enqueueCompile(this, template, profile, true);
+                }
+            }
+        }
+
         TagResolver effectiveResolver = combineWithDefaultTags(resolver);
-        Set<StandardTag> fastTags = StandardTagIndex.fastStandardTags(effectiveResolver);
+        int fastMask = StandardTagIndex.fastStandardTagsMask(defaultTags, resolver);
 
-        TagResolver previous = currentResolver.get();
-        currentResolver.set(effectiveResolver);
+        ResolverSlot slot = resolverSlot.get();
+        TagResolver prevBase = slot.base;
+        TagResolver prevExtra = slot.extra;
+        slot.base = defaultTags;
+        slot.extra = resolver;
 
+        String modifyingTag = null;
+        CompiledTemplate.OpenTagOp triggerOp = null;
+        byte triggerKind = TemplateRenderer.FALLBACK_NONE;
         try {
-            Component rendered = new TemplateRenderer(
+            TemplateRenderer renderer = new TemplateRenderer(
                     effectiveResolver,
-                    fastTags,
+                    fastMask,
                     fallbackMiniMessage,
                     context,
                     compiler,
-                    options
-            ).render(template);
-
+                    options,
+                    collectProfile ? profile : null
+            );
+            Component rendered = renderer.render(template);
             if (rendered != null) return rendered;
+            modifyingTag = renderer.modifyingTagName();
+            triggerOp = renderer.fallbackTriggerOp();
+            triggerKind = renderer.fallbackTriggerKind();
         } catch (Exception ignored) {
             // Fall back to Adventure MiniMessage below
         } finally {
-            if (previous == null) {
-                currentResolver.remove();
-            } else {
-                currentResolver.set(previous);
-            }
+            slot.base = prevBase;
+            slot.extra = prevExtra;
+        }
+
+        if (modifyingTag != null && resolver == TagResolver.empty() && defaultTags.has(modifyingTag)) {
+            recordDefaultModifyingTag(modifyingTag);
+        }
+
+        boolean emptyExtraDirect = resolver == TagResolver.empty() && !options.hasRenderHooks();
+        boolean triggerDirect = triggerOp != null
+                && !triggerOp.hasDynamicArgs
+                && triggerKind != TemplateRenderer.FALLBACK_NONE;
+        if (allowProfileAndPromote
+                && profile != null
+                && options.runCommandClickHandler() == null
+                && !options.preserveOpenColorTags()
+                && (emptyExtraDirect || triggerDirect)
+                && !profile.isPoisoned(TemplateProfile.POISON_FALLBACK_DIRECT)
+                && template.jitRunner == null
+                && ++profile.fallbackHits >= TemplateJitCompiler.FALLBACK_DIRECT_THRESHOLD) {
+            profile.fallbackEngine = this;
+            profile.fallbackFastMask = defaultFastMask;
+            profile.tier = JitTier.FALLBACK_DIRECT;
+            template.jitRunner = TemplateJitCompiler.createFallbackDirectRunner(
+                    this, template, defaultFastMask, emptyExtraDirect, triggerOp, triggerKind);
         }
 
         return fallbackDeserialize(template.source(), effectiveResolver, options);
@@ -240,15 +394,82 @@ public final class FlectoneMiniMessage {
      */
     public void invalidateCache() {
         templateCache.invalidateAll();
+        if (legacyTemplateCache != null) {
+            legacyTemplateCache.clear();
+        }
     }
 
-    private @NonNull String prepareInput(@NonNull String message, @NonNull RenderOptions options) {
-        if (options.legacyColors()) {
-            return legacyConverter.convert(message);
-        }
+    // ---- Package-private accessors for JIT runtime & compiler ----
 
-        // Prevent Adventure from rejecting stray section symbols on fallback
-        return message.indexOf('§') >= 0 ? message.replace('§', '&') : message;
+    @NonNull TagResolver defaultTags() {
+        return defaultTags;
+    }
+
+    @NonNull MiniMessage fallbackMiniMessage() {
+        return fallbackMiniMessage;
+    }
+
+    @NonNull Context context() {
+        return context;
+    }
+
+    @NonNull Function<String, CompiledTemplate> compilerFunction() {
+        return compiler;
+    }
+
+    @NonNull ResolverSlot resolverSlot() {
+        return resolverSlot.get();
+    }
+
+    @NonNull String resolvePreProcessString(@NonNull String raw, @NonNull TagResolver extraResolver) {
+        TagResolver effective = combineWithDefaultTags(extraResolver);
+        int fastMask = StandardTagIndex.fastStandardTagsMask(defaultTags, extraResolver);
+        return new TemplateRenderer(effective, fastMask, fallbackMiniMessage, context, compiler, RenderOptions.DEFAULT, null)
+                .resolvePreProcessString(raw);
+    }
+
+    @Nullable String resolveUnquotedPreProcessString(@NonNull String raw, @NonNull TagResolver extraResolver, boolean isLastArg) {
+        TagResolver effective = combineWithDefaultTags(extraResolver);
+        int fastMask = StandardTagIndex.fastStandardTagsMask(defaultTags, extraResolver);
+        return new TemplateRenderer(effective, fastMask, fallbackMiniMessage, context, compiler, RenderOptions.DEFAULT, null)
+                .resolveUnquotedPreProcessString(raw, isLastArg);
+    }
+
+    @NonNull Component fallbackDeserializeDirect(@NonNull String source, @NonNull TagResolver resolver, @NonNull RenderOptions options) {
+        return fallbackDeserialize(source, resolver, options);
+    }
+
+    @NonNull Component fallbackDeserializeWithExtra(@NonNull String source, @NonNull TagResolver extraResolver, @NonNull RenderOptions options) {
+        return fallbackDeserialize(source, combineWithDefaultTags(extraResolver), options);
+    }
+
+    private void recordDefaultModifyingTag(@NonNull String tagName) {
+        if (knownDefaultModifyingTags.add(tagName)) {
+            String[] snapshot = new String[knownDefaultModifyingTags.size()];
+            int i = 0;
+            for (String name : knownDefaultModifyingTags) {
+                snapshot[i++] = "<" + name;
+            }
+            this.knownModifyingPrefixes = snapshot;
+        }
+    }
+
+    private static boolean containsAnyModifyingTag(@NonNull String source, String @NonNull [] prefixes) {
+        for (int i = 0; i < prefixes.length; i++) {
+            String prefix = prefixes[i];
+            int idx = source.indexOf(prefix);
+            while (idx >= 0) {
+                int after = idx + prefix.length();
+                if (after < source.length()) {
+                    char next = source.charAt(after);
+                    if (next == '>' || next == ':' || next == '/') {
+                        return true;
+                    }
+                }
+                idx = source.indexOf(prefix, idx + 1);
+            }
+        }
+        return false;
     }
 
     private @NonNull TagResolver combineWithDefaultTags(@NonNull TagResolver resolver) {
@@ -285,15 +506,13 @@ public final class FlectoneMiniMessage {
 
         TagResolver delegated = new TagResolver() {
             @Override
-            public @Nullable Tag resolve(@NonNull String name, @NonNull ArgumentQueue arguments, @NonNull Context ctx) {
-                TagResolver current = currentResolver.get();
-                return current == null ? null : current.resolve(name, arguments, ctx);
+            public @Nullable Tag resolve(@NonNull String name, @NonNull ArgumentQueue arguments, @NonNull Context ctx) throws ParsingException {
+                return resolverSlot.get().resolve(name, arguments, ctx);
             }
 
             @Override
             public boolean has(@NonNull String name) {
-                TagResolver current = currentResolver.get();
-                return current != null && current.has(name);
+                return resolverSlot.get().has(name);
             }
         };
 

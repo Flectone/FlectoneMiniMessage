@@ -40,6 +40,13 @@ public final class RenderOptions {
     /** Whether unclosed colorizer tags should emit virtual components so they survive round-trip serialization. */
     private final boolean preserveOpenColorTags;
 
+    boolean hasRenderHooks() {
+        return runCommandClickHandler != null
+                || missingTagPredicate != null
+                || ignoreStraySelfClosingTags
+                || preserveOpenColorTags;
+    }
+
     /**
      * Builder for {@link RenderOptions}.
      */

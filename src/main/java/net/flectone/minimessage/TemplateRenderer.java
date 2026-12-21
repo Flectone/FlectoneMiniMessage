@@ -42,7 +42,6 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -56,32 +55,53 @@ final class TemplateRenderer {
 
     private static final int MAX_PREPROCESS_DEPTH = 10;
 
+    static final byte FALLBACK_NONE = 0;
+    static final byte FALLBACK_MODIFYING = 1;
+    static final byte FALLBACK_PREPROCESS_UNCLOSED = 2;
+
     private final TagResolver resolver;
-    private final Set<StandardTag> fastTags;
+    private final int fastTagsMask;
     private final MiniMessage fallbackMiniMessage;
     private final Context context;
     private final Function<String, CompiledTemplate> templateLookup;
     private final RenderOptions options;
+    private final @Nullable TemplateProfile profile;
 
     private final StringBuilder text = new StringBuilder();
     private final List<Frame> stack = new ArrayList<>();
     private int resetDepth = 1;
     private int preProcessDepth;
     private boolean unsupported;
+    private @Nullable OpenTagOp fallbackTriggerOp;
+    private byte fallbackTriggerKind;
 
     TemplateRenderer(@NonNull TagResolver resolver,
-                     @NonNull Set<StandardTag> fastTags,
+                     int fastTagsMask,
                      @NonNull MiniMessage fallbackMiniMessage,
                      @NonNull Context context,
                      @NonNull Function<String, CompiledTemplate> templateLookup,
-                     @NonNull RenderOptions options) {
+                     @NonNull RenderOptions options,
+                     @Nullable TemplateProfile profile) {
         this.resolver = resolver;
-        this.fastTags = fastTags;
+        this.fastTagsMask = fastTagsMask;
         this.fallbackMiniMessage = fallbackMiniMessage;
         this.context = context;
         this.templateLookup = templateLookup;
         this.options = options;
+        this.profile = profile;
         this.stack.add(Frame.styleFrame(null, List.of(), Style.empty()));
+    }
+
+    @Nullable String modifyingTagName() {
+        return fallbackTriggerKind == FALLBACK_MODIFYING && fallbackTriggerOp != null ? fallbackTriggerOp.name : null;
+    }
+
+    @Nullable OpenTagOp fallbackTriggerOp() {
+        return fallbackTriggerOp;
+    }
+
+    byte fallbackTriggerKind() {
+        return fallbackTriggerKind;
     }
 
     @Nullable Component render(@NonNull CompiledTemplate template) {
@@ -114,24 +134,42 @@ final class TemplateRenderer {
     }
 
     private void handleOpenTag(@NonNull OpenTagOp op) {
+        TemplateProfile.TagSiteProfile site = profile != null ? profile.site(op.siteIndex) : null;
+
         if (isStandardOwned(op.name, op.standardTag)) {
             if (op.compiled != null) {
-                handleCompiledTag(op, op.compiled);
+                if (site != null) site.recordStandard();
+                handleCompiledTag(op, op.compiled, site);
                 return;
             }
 
             if (op.standardTag == StandardTag.CLICK && handleDynamicClick(op)) {
+                if (site != null) site.recordStandard();
                 return;
             }
+        } else if (site != null && op.standardTag != null) {
+            site.recordStandardShadowed();
         }
 
+        boolean fromMissingHook = !resolver.has(op.name);
         Tag tag = resolveOpenTag(op);
+        if (unsupported) return;
         if (tag == null) {
+            if (op.unquotedDynamicArgMask != 0) {
+                unsupported = true;
+                return;
+            }
+            if (site != null) site.recordUnresolved();
             text.append(op.raw);
             return;
         }
+        if (fromMissingHook && site != null) {
+            site.recordUnresolved();
+            site = null;
+        }
 
         if (tag == ParserDirective.RESET) {
+            if (site != null) site.recordPoly();
             flushText();
             while (stack.size() > resetDepth) {
                 closeTop(false);
@@ -141,7 +179,7 @@ final class TemplateRenderer {
         }
 
         if (tag instanceof PreProcess preProcess) {
-            handlePreProcess(preProcess.value(), op.raw);
+            handlePreProcess(preProcess.value(), op, site);
             return;
         }
 
@@ -149,25 +187,39 @@ final class TemplateRenderer {
             flushText();
             Component value = inserting.value();
             if (op.selfClosing || !inserting.allowsChildren()) {
+                if (site != null) site.recordInsertingLeaf();
                 stack.getLast().addChild(value);
-            } else if (isEmptyLeafText(value)) {
-                stack.add(Frame.styleFrame(op.name, op.arguments, value.style()));
             } else {
-                stack.add(Frame.componentFrame(op.name, op.arguments, value));
+                if (site != null) site.recordInsertingContainer();
+                if (isEmptyLeafText(value)) {
+                    stack.add(Frame.styleFrame(op.name, op.arguments, value.style()));
+                } else {
+                    stack.add(Frame.componentFrame(op.name, op.arguments, value));
+                }
             }
 
             return;
         }
 
         if (tag instanceof Modifying) {
+            if (site != null) site.recordPoly();
+            fallbackTriggerOp = op;
+            fallbackTriggerKind = FALLBACK_MODIFYING;
             unsupported = true;
             return;
         }
 
+        if (site != null) site.recordPoly();
+        if (op.unquotedDynamicArgMask != 0) {
+            unsupported = true;
+            return;
+        }
         text.append(op.raw);
     }
 
-    private void handleCompiledTag(@NonNull OpenTagOp op, @NonNull CompiledTag compiled) {
+    private void handleCompiledTag(@NonNull OpenTagOp op,
+                                   @NonNull CompiledTag compiled,
+                                   TemplateProfile.@Nullable TagSiteProfile site) {
         switch (compiled) {
             case InvalidTag ignored -> text.append(op.raw);
             case StyleTag styleTag -> {
@@ -204,12 +256,29 @@ final class TemplateRenderer {
                 if (!click.dynamicValue() && (runHandler == null || !click.action().equals("run_command"))) {
                     style = click.standardStyle();
                 } else {
-                    String value = click.dynamicValue() ? resolvePreProcessString(op.arguments.get(1)) : op.arguments.get(1);
-                    String nbt = op.arguments.size() >= 3
-                            ? (click.dynamicValue() ? resolvePreProcessString(op.arguments.get(2)) : op.arguments.get(2))
+                    String rawVal = op.arguments.get(1);
+                    String value = click.dynamicValue() ? resolveArgForOp(op, 1, rawVal) : rawVal;
+                    if (value == null) {
+                        unsupported = true;
+                        return;
+                    }
+                    String rawNbt = op.arguments.size() >= 3 ? op.arguments.get(2) : null;
+                    String nbt = rawNbt != null
+                            ? (click.dynamicValue() ? resolveArgForOp(op, 2, rawNbt) : rawNbt)
                             : null;
+                    if (rawNbt != null && nbt == null) {
+                        unsupported = true;
+                        return;
+                    }
+                    if (site != null && click.dynamicValue() && (!value.equals(rawVal) || (rawNbt != null && !nbt.equals(rawNbt)))) {
+                        site.recordClickArgPreProcessed();
+                    }
                     ClickEvent<?> event = TemplateCompiler.buildClickEvent(click.action(), value, nbt, runHandler);
                     if (event == null) {
+                        if (op.unquotedDynamicArgMask != 0) {
+                            unsupported = true;
+                            return;
+                        }
                         text.append(op.raw);
                         return;
                     }
@@ -225,7 +294,7 @@ final class TemplateRenderer {
             case HoverTag hover -> {
                 Style style = hover.staticStyle();
                 if (style == null) {
-                    Component hoverText = new TemplateRenderer(resolver, fastTags, fallbackMiniMessage, context, templateLookup, options)
+                    Component hoverText = new TemplateRenderer(resolver, fastTagsMask, fallbackMiniMessage, context, templateLookup, options, profile)
                             .render(hover.template());
                     if (hoverText == null) {
                         hoverText = fallbackMiniMessage.deserialize(hover.template().source, resolver);
@@ -245,12 +314,21 @@ final class TemplateRenderer {
     private boolean handleDynamicClick(@NonNull OpenTagOp op) {
         if (op.arguments.size() < 2) return false;
 
-        String action = resolvePreProcessString(op.arguments.get(0)).toLowerCase(Locale.ROOT);
-        String value = resolvePreProcessString(op.arguments.get(1));
-        String nbt = op.arguments.size() >= 3 ? resolvePreProcessString(op.arguments.get(2)) : null;
+        String actionVal = resolveArgForOp(op, 0, op.arguments.get(0));
+        String value = resolveArgForOp(op, 1, op.arguments.get(1));
+        String nbt = op.arguments.size() >= 3 ? resolveArgForOp(op, 2, op.arguments.get(2)) : null;
+        if (actionVal == null || value == null || (op.arguments.size() >= 3 && nbt == null)) {
+            unsupported = true;
+            return true;
+        }
 
+        String action = actionVal.toLowerCase(Locale.ROOT);
         ClickEvent<?> event = TemplateCompiler.buildClickEvent(action, value, nbt, options.runCommandClickHandler());
         if (event == null) {
+            if (op.unquotedDynamicArgMask != 0) {
+                unsupported = true;
+                return true;
+            }
             text.append(op.raw);
             return true;
         }
@@ -263,18 +341,53 @@ final class TemplateRenderer {
         return true;
     }
 
-    private void handlePreProcess(@NonNull String value, @NonNull String fallbackRaw) {
+    private void handlePreProcess(@NonNull String value,
+                                  @NonNull OpenTagOp op,
+                                  TemplateProfile.@Nullable TagSiteProfile site) {
         if (hasUnclosedTagStart(text)) {
+            if (site != null) site.recordPoly();
+            fallbackTriggerOp = op;
+            fallbackTriggerKind = FALLBACK_PREPROCESS_UNCLOSED;
             unsupported = true;
             return;
         }
 
         if (preProcessDepth >= MAX_PREPROCESS_DEPTH) {
-            text.append(fallbackRaw);
+            if (site != null) site.recordPoly();
+            text.append(op.raw);
             return;
         }
 
         CompiledTemplate inner = templateLookup.apply(value);
+        if (site != null) {
+            if (value.isEmpty()) {
+                site.recordPreProcessVarFrame();
+            } else if (inner.plainComponent != null) {
+                if (value.indexOf('<') < 0 && value.indexOf('\\') < 0) {
+                    site.recordPreProcessPlain();
+                } else {
+                    site.recordPoly();
+                }
+            } else if (inner.ops.size() == 1
+                    && inner.ops.getFirst() instanceof OpenTagOp exp
+                    && !exp.selfClosing
+                    && exp.standardTag != null) {
+                if (exp.compiled instanceof StyleTag styleTag) {
+                    site.recordPreProcessStyle(value, styleTag.style());
+                } else if (exp.compiled instanceof GradientTag gradientTag) {
+                    site.recordPreProcessGradient(value, gradientTag);
+                } else if (exp.compiled instanceof RainbowTag) {
+                    site.recordPreProcessVarFrame();
+                } else {
+                    site.recordPoly();
+                }
+            } else if (isAllOpeningStyleTags(inner.ops)) {
+                site.recordPreProcessVarFrame();
+            } else {
+                site.recordPoly();
+            }
+        }
+
         if (inner.plainComponent != null) {
             String plain = ((TextComponent) inner.plainComponent).content();
             if (!plain.isEmpty()) {
@@ -295,6 +408,19 @@ final class TemplateRenderer {
             resetDepth = previousResetDepth;
             preProcessDepth--;
         }
+    }
+
+    private static boolean isAllOpeningStyleTags(@NonNull List<TemplateOp> ops) {
+        if (ops.isEmpty()) return false;
+        for (int i = 0; i < ops.size(); i++) {
+            if (!(ops.get(i) instanceof OpenTagOp open)
+                    || open.selfClosing
+                    || open.standardTag == null
+                    || !(open.compiled instanceof StyleTag)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void handleCloseTag(@NonNull CloseTagOp close) {
@@ -375,33 +501,175 @@ final class TemplateRenderer {
 
     private boolean isStandardOwned(@NonNull String name, @Nullable StandardTag standardTag) {
         if (standardTag == null) return false;
-        return fastTags.contains(standardTag) || StandardTagIndex.isStandardOwner(resolver, name, standardTag);
+        return (fastTagsMask & StandardTagIndex.bit(standardTag)) != 0
+                || StandardTagIndex.isStandardOwner(resolver, name, standardTag);
     }
 
     private @Nullable Tag resolveOpenTag(@NonNull OpenTagOp op) {
         if (!resolver.has(op.name)) {
             Predicate<String> missingPredicate = options.missingTagPredicate();
             if (missingPredicate != null && missingPredicate.test(op.name)) {
+                if (op.unquotedDynamicArgMask != 0 && !validateUnquotedDynamicArgs(op)) {
+                    unsupported = true;
+                    return null;
+                }
                 return options.missingTagReplacement();
             }
 
             return null;
         }
 
-        return resolveSafely(op.name, buildArgumentQueue(op));
+        ArgumentQueue queue = buildArgumentQueue(op);
+        if (queue == null) {
+            unsupported = true;
+            return null;
+        }
+
+        return resolveSafely(op.name, queue);
     }
 
-    private @NonNull ArgumentQueue buildArgumentQueue(@NonNull OpenTagOp op) {
+    private boolean validateUnquotedDynamicArgs(@NonNull OpenTagOp op) {
+        int mask = op.unquotedDynamicArgMask;
+        int size = op.arguments.size();
+        for (int i = 0; i < size; i++) {
+            if ((mask & (1 << i)) != 0) {
+                if (resolveUnquotedPreProcessArg(op, i, op.arguments.get(i)) == null) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private @Nullable ArgumentQueue buildArgumentQueue(@NonNull OpenTagOp op) {
         if (op.arguments.isEmpty()) return CompiledTemplate.EMPTY_QUEUE;
         if (!op.hasDynamicArgs) return new ListArgumentQueue(op.staticArgs());
 
-        List<Tag.Argument> resolved = new ArrayList<>(op.arguments.size());
-        for (String rawArg : op.arguments) {
-            String value = rawArg.indexOf('<') >= 0 ? resolvePreProcessString(rawArg) : rawArg;
+        int size = op.arguments.size();
+        List<Tag.Argument> resolved = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) {
+            String rawArg = op.arguments.get(i);
+            String value = resolveArgForOp(op, i, rawArg);
+            if (value == null) return null;
             resolved.add(CompiledTemplate.createArgument(value));
         }
 
         return new ListArgumentQueue(resolved);
+    }
+
+    private @Nullable String resolveArgForOp(@NonNull OpenTagOp op, int argIndex, @NonNull String rawArg) {
+        if (rawArg.indexOf('<') < 0) return rawArg;
+        if ((op.unquotedDynamicArgMask & (1 << argIndex)) != 0) {
+            return resolveUnquotedPreProcessArg(op, argIndex, rawArg);
+        }
+        return resolvePreProcessString(rawArg);
+    }
+
+    private @Nullable String resolveUnquotedPreProcessArg(@NonNull OpenTagOp op, int argIndex, @NonNull String rawArg) {
+        boolean isLastArg = argIndex == op.arguments.size() - 1;
+        String singleName = op.singleDynamicArgTagName(argIndex);
+        if (singleName != null) {
+            StandardTag std = StandardTagIndex.tagForName(singleName);
+            if (std != null && (fastTagsMask & StandardTagIndex.bit(std)) != 0) {
+                return null;
+            }
+            if (!resolver.has(singleName)) {
+                return null;
+            }
+            Tag tag = resolveSafely(singleName, CompiledTemplate.EMPTY_QUEUE);
+            if (!(tag instanceof PreProcess preProcess)) {
+                return null;
+            }
+            String val = preProcess.value();
+            if (val.indexOf('<') < 0) {
+                return TemplateJitRuntime.isSafeUnquotedPreProcessValue(val, isLastArg) ? val : null;
+            }
+        }
+
+        return resolveUnquotedPreProcessString(rawArg, isLastArg);
+    }
+
+    @Nullable String resolveUnquotedPreProcessString(@NonNull String value, boolean isLastArg) {
+        if (value.indexOf('<') < 0) return value;
+
+        String current = value;
+        for (int pass = 0; pass < MAX_PREPROCESS_DEPTH && current.indexOf('<') >= 0; pass++) {
+            String next = resolvePreProcessPassChecked(current, isLastArg);
+            if (next == null) return null;
+            if (next.equals(current)) break;
+            current = next;
+        }
+
+        if (current.indexOf('<') >= 0 || current.indexOf('>') >= 0) {
+            return null;
+        }
+
+        return current;
+    }
+
+    private @Nullable String resolvePreProcessPassChecked(@NonNull String source, boolean isLastArg) {
+        StringBuilder out = null;
+        int lastCopy = 0;
+        int len = source.length();
+
+        for (int i = 0; i < len; i++) {
+            char ch = source.charAt(i);
+            if (ch == '\\' && i + 1 < len) {
+                char next = source.charAt(i + 1);
+                if (next == '<' || next == '\\') {
+                    i++;
+                    continue;
+                }
+            }
+
+            if (ch != '<') continue;
+
+            int tagEnd = findSimpleTagEnd(source, i, len);
+            if (tagEnd <= i + 1) return null;
+
+            if (source.charAt(i + 1) == '/') return null;
+
+            CompiledTemplate compiled = templateLookup.apply(source.substring(i, tagEnd + 1));
+            if (compiled.ops.size() != 1 || !(compiled.ops.getFirst() instanceof OpenTagOp open)) {
+                return null;
+            }
+
+            Tag tag = resolvePreProcessOnly(open);
+            if (!(tag instanceof PreProcess preProcess)) {
+                return null;
+            }
+
+            String replacement = preProcess.value();
+            boolean isAtEndOfTag = isLastArg && tagEnd == len - 1;
+            if (replacement.indexOf('<') < 0) {
+                if (!TemplateJitRuntime.isSafeUnquotedPreProcessValue(replacement, isAtEndOfTag)) {
+                    return null;
+                }
+            } else {
+                for (int k = 0; k < replacement.length(); k++) {
+                    char rc = replacement.charAt(k);
+                    if (rc == ':' || rc == '\'' || rc == '"' || rc == '\\') {
+                        return null;
+                    }
+                }
+                if (isAtEndOfTag && replacement.endsWith("/")) {
+                    return null;
+                }
+            }
+
+            if (out == null) {
+                out = new StringBuilder(len + 16);
+            }
+            out.append(source, lastCopy, i).append(replacement);
+            lastCopy = tagEnd + 1;
+            i = tagEnd;
+        }
+
+        if (out == null) return source;
+        if (lastCopy < len) {
+            out.append(source, lastCopy, len);
+        }
+        return out.toString();
     }
 
     private @Nullable Tag resolveSafely(@NonNull String name, @NonNull ArgumentQueue queue) {
@@ -416,7 +684,7 @@ final class TemplateRenderer {
         }
     }
 
-    private @NonNull String resolvePreProcessString(@NonNull String value) {
+    @NonNull String resolvePreProcessString(@NonNull String value) {
         if (value.indexOf('<') < 0) return value;
 
         String current = value;
@@ -476,7 +744,7 @@ final class TemplateRenderer {
     }
 
     private @Nullable Tag resolvePreProcessOnly(@NonNull OpenTagOp open) {
-        if (open.standardTag != null && fastTags.contains(open.standardTag)) return null;
+        if (open.standardTag != null && (fastTagsMask & StandardTagIndex.bit(open.standardTag)) != 0) return null;
         if (!resolver.has(open.name)) return null;
 
         ArgumentQueue queue = open.arguments.isEmpty()

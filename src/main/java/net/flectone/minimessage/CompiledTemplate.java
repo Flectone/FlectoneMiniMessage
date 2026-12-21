@@ -76,6 +76,10 @@ public final class CompiledTemplate {
     final @NonNull List<TemplateOp> ops;
     private @Nullable Set<String> presentTags;
 
+    int hits;
+    volatile @Nullable TemplateProfile profile;
+    volatile @Nullable JitRunner jitRunner;
+
     CompiledTemplate(@NonNull String source,
                      @Nullable Component plainComponent,
                      @NonNull List<TemplateOp> ops,
@@ -84,6 +88,17 @@ public final class CompiledTemplate {
         this.plainComponent = plainComponent;
         this.ops = ops;
         this.presentTags = presentTags;
+    }
+
+    @NonNull TemplateProfile getOrCreateProfile() {
+        TemplateProfile existing = this.profile;
+        if (existing != null) return existing;
+        synchronized (this) {
+            if (this.profile == null) {
+                this.profile = new TemplateProfile(this);
+            }
+            return this.profile;
+        }
     }
 
     /**
@@ -199,15 +214,19 @@ public final class CompiledTemplate {
         final @NonNull List<String> arguments;
         final boolean selfClosing;
         final boolean hasDynamicArgs;
+        final int unquotedDynamicArgMask;
         final @Nullable StandardTag standardTag;
         final @Nullable CompiledTag compiled;
+        int siteIndex = -1;
         private @Nullable List<Tag.Argument> staticArgs;
+        private @Nullable String @Nullable [] singleDynamicArgTagNames;
 
         OpenTagOp(@NonNull String raw,
                   @NonNull String name,
                   @NonNull List<String> arguments,
                   boolean selfClosing,
                   boolean hasDynamicArgs,
+                  int unquotedDynamicArgMask,
                   @Nullable StandardTag standardTag,
                   @Nullable CompiledTag compiled) {
             this.raw = raw;
@@ -215,8 +234,36 @@ public final class CompiledTemplate {
             this.arguments = arguments;
             this.selfClosing = selfClosing;
             this.hasDynamicArgs = hasDynamicArgs;
+            this.unquotedDynamicArgMask = unquotedDynamicArgMask;
             this.standardTag = standardTag;
             this.compiled = compiled;
+        }
+
+        @Nullable String singleDynamicArgTagName(int argIndex) {
+            if (!hasDynamicArgs || argIndex < 0 || argIndex >= arguments.size()) return null;
+            String[] cached = this.singleDynamicArgTagNames;
+            if (cached == null) {
+                cached = new String[arguments.size()];
+                for (int i = 0; i < arguments.size(); i++) {
+                    cached[i] = extractSingleSimpleTagName(arguments.get(i));
+                }
+                this.singleDynamicArgTagNames = cached;
+            }
+            return cached[argIndex];
+        }
+
+        private static @Nullable String extractSingleSimpleTagName(@NonNull String arg) {
+            int len = arg.length();
+            if (len < 3 || arg.charAt(0) != '<' || arg.charAt(len - 1) != '>') return null;
+            char first = arg.charAt(1);
+            if (first == '/') return null;
+            for (int i = 1; i < len - 1; i++) {
+                char c = arg.charAt(i);
+                if (c == '<' || c == '>' || c == ':' || c == '\'' || c == '"' || c == '\\' || c == '/' || c <= ' ') {
+                    return null;
+                }
+            }
+            return arg.substring(1, len - 1).toLowerCase(java.util.Locale.ROOT);
         }
 
         @NonNull List<Tag.Argument> staticArgs() {

@@ -74,6 +74,7 @@ final class TemplateCompiler {
 
         LexState state = LexState.NORMAL;
         boolean escaped = false;
+        boolean hasUnmatchedQuoteInTag = false;
         int currentTokenEnd = 0;
         int marker = -1;
         char currentQuote = 0;
@@ -86,6 +87,7 @@ final class TemplateCompiler {
                     if (nextOpen < 0) break;
 
                     marker = nextOpen;
+                    hasUnmatchedQuoteInTag = false;
                     state = LexState.TAG;
                     i = nextOpen;
                     continue;
@@ -96,6 +98,7 @@ final class TemplateCompiler {
                     if (closeQuote < 0 || closeQuote == length - 1) {
                         i = marker;
                         state = LexState.NORMAL;
+                        hasUnmatchedQuoteInTag = false;
                         continue;
                     }
 
@@ -127,6 +130,7 @@ final class TemplateCompiler {
                 if (state == LexState.TAG && next == '<') {
                     escaped = true;
                     state = LexState.NORMAL;
+                    hasUnmatchedQuoteInTag = false;
                     continue;
                 }
             }
@@ -134,12 +138,14 @@ final class TemplateCompiler {
             if (state == LexState.NORMAL) {
                 if (ch == '<') {
                     marker = i;
+                    hasUnmatchedQuoteInTag = false;
                     state = LexState.TAG;
                 }
             } else if (state == LexState.TAG) {
                 if (ch == '>') {
                     if (i == marker + 1) {
                         state = LexState.NORMAL;
+                        hasUnmatchedQuoteInTag = false;
                     } else {
                         if (currentTokenEnd != marker) {
                             appendUnescapedText(source, currentTokenEnd, marker, hasBackslash, literal);
@@ -165,13 +171,48 @@ final class TemplateCompiler {
                         }
 
                         state = LexState.NORMAL;
+                        hasUnmatchedQuoteInTag = false;
                     }
                 } else if (ch == '<') {
-                    marker = i;
+                    int outerEnd = !hasUnmatchedQuoteInTag
+                            ? tryScanOuterTagWithNested(source, marker, i, length)
+                            : -1;
+                    if (outerEnd > i) {
+                        if (currentTokenEnd != marker) {
+                            appendUnescapedText(source, currentTokenEnd, marker, hasBackslash, literal);
+                        }
+
+                        currentTokenEnd = outerEnd + 1;
+
+                        boolean selfClosing = marker + 2 <= outerEnd && source.charAt(outerEnd - 1) == '/';
+                        int bodyStart = marker + 1;
+                        int bodyEnd = selfClosing ? outerEnd - 1 : outerEnd;
+
+                        TemplateOp op = parseTagOp(source, marker, currentTokenEnd, bodyStart, bodyEnd, false, selfClosing, hoverDepth);
+                        if (op == null) {
+                            appendUnescapedText(source, marker, currentTokenEnd, hasBackslash, literal);
+                        } else {
+                            if (!literal.isEmpty()) {
+                                ops.add(new LiteralOp(literal.toString()));
+                                literal.setLength(0);
+                            }
+
+                            ops.add(op);
+                        }
+
+                        i = outerEnd;
+                        state = LexState.NORMAL;
+                        hasUnmatchedQuoteInTag = false;
+                    } else {
+                        marker = i;
+                        hasUnmatchedQuoteInTag = false;
+                    }
                 } else if (ch == '\'' || ch == '"') {
                     if (source.indexOf(ch, i + 1) != -1) {
                         currentQuote = ch;
                         state = LexState.QUOTED;
+                    } else {
+                        hasUnmatchedQuoteInTag = true;
                     }
                 }
             } else if (ch == currentQuote) {
@@ -183,6 +224,7 @@ final class TemplateCompiler {
                 i = marker;
                 state = LexState.NORMAL;
                 escaped = false;
+                hasUnmatchedQuoteInTag = false;
             }
         }
 
@@ -214,7 +256,8 @@ final class TemplateCompiler {
         if (bodyStart >= bodyEnd) return null;
 
         String raw = source.substring(tokenStart, tokenEnd);
-        List<String> parts = splitParts(source, bodyStart, bodyEnd);
+        int[] unquotedDynamicMaskOut = new int[1];
+        List<String> parts = splitParts(source, bodyStart, bodyEnd, unquotedDynamicMaskOut);
         if (parts.isEmpty()) return null;
 
         String name = parts.getFirst().toLowerCase(Locale.ROOT);
@@ -237,19 +280,22 @@ final class TemplateCompiler {
             }
         }
 
+        int unquotedDynamicArgMask = unquotedDynamicMaskOut[0];
         CompiledTag compiled = standardTag != null
-                ? compileStandardTag(standardTag, name, arguments, hasDynamicArgs, hoverDepth)
+                ? compileStandardTag(standardTag, name, arguments, hasDynamicArgs, unquotedDynamicArgMask, hoverDepth)
                 : null;
 
-        return new OpenTagOp(raw, name, arguments, selfClosing, hasDynamicArgs, standardTag, compiled);
+        return new OpenTagOp(raw, name, arguments, selfClosing, hasDynamicArgs, unquotedDynamicArgMask, standardTag, compiled);
     }
 
     private static @Nullable CompiledTag compileStandardTag(@NonNull StandardTag standardTag,
                                                             @NonNull String name,
                                                             @NonNull List<String> arguments,
                                                             boolean hasDynamicArgs,
+                                                            int unquotedDynamicArgMask,
                                                             int hoverDepth) {
         if (standardTag == StandardTag.HOVER) {
+            if (unquotedDynamicArgMask != 0) return null;
             if (arguments.size() >= 2 && arguments.get(0).equalsIgnoreCase("show_text") && hoverDepth < MAX_HOVER_COMPILE_DEPTH) {
                 CompiledTemplate inner = compile(arguments.get(1), hoverDepth + 1);
                 Style staticStyle = inner.plainComponent != null ? Style.style(HoverEvent.showText(inner.plainComponent)) : null;
@@ -604,7 +650,7 @@ final class TemplateCompiler {
         }
     }
 
-    private static @NonNull List<String> splitParts(@NonNull String source, int start, int end) {
+    private static @NonNull List<String> splitParts(@NonNull String source, int start, int end, int[] unquotedDynamicMaskOut) {
         List<String> parts = new ArrayList<>();
 
         boolean inString = false;
@@ -637,9 +683,14 @@ final class TemplateCompiler {
                         continue;
                     }
 
-                    parts.add(marker == i ? "" : unquoteAndEscape(source, marker, i));
+                    addPart(parts, source, marker, i, unquotedDynamicMaskOut);
                     lastTokenEnd = i;
                     marker = i + 1;
+                } else if (ch == '<') {
+                    int nestedEnd = findNestedSimpleTagEnd(source, i, end);
+                    if (nestedEnd > i) {
+                        i = nestedEnd;
+                    }
                 } else if (ch == '\'' || ch == '"') {
                     inString = true;
                     currentQuote = ch;
@@ -650,12 +701,162 @@ final class TemplateCompiler {
         }
 
         if (parts.isEmpty()) {
-            parts.add(unquoteAndEscape(source, start, end));
+            addPart(parts, source, start, end, unquotedDynamicMaskOut);
         } else if (lastTokenEnd != end) {
-            parts.add(unquoteAndEscape(source, lastTokenEnd + 1, end));
+            addPart(parts, source, lastTokenEnd + 1, end, unquotedDynamicMaskOut);
         }
 
         return parts;
+    }
+
+    private static void addPart(@NonNull List<String> parts,
+                                @NonNull String source,
+                                int partStart,
+                                int partEnd,
+                                int[] unquotedDynamicMaskOut) {
+        int partIdx = parts.size();
+        String value = partStart == partEnd ? "" : unquoteAndEscape(source, partStart, partEnd);
+        parts.add(value);
+        if (partIdx >= 1 && partIdx <= 31 && partStart < partEnd) {
+            char first = source.charAt(partStart);
+            boolean fullyQuoted = (first == '\'' || first == '"')
+                    && partEnd - partStart >= 2
+                    && source.charAt(partEnd - 1) == first;
+            if (!fullyQuoted && value.indexOf('<') >= 0) {
+                unquotedDynamicMaskOut[0] |= (1 << (partIdx - 1));
+            }
+        }
+    }
+
+    /**
+     * Checks whether {@code <} at {@code nestedStart} inside an open tag starting at {@code marker}
+     * belongs to an unquoted nested PreProcess argument (such as {@code <sprite:<atlas>:<sprite>>},
+     * {@code <lang:<name>>}, or {@code <click:copy_to_clipboard:<seed>>}).
+     *
+     * <p>Returns the index of the outer closing {@code >} if valid, or {@code -1} to preserve
+     * standard lexer rewind behavior (e.g. {@code <<display_name>>}, {@code <fake:a <red>hi</red>}).</p>
+     */
+    private static int tryScanOuterTagWithNested(@NonNull String source, int marker, int nestedStart, int length) {
+        if (marker + 1 >= nestedStart || source.charAt(marker + 1) == '/') return -1;
+
+        int colonPos = source.indexOf(':', marker + 1);
+        if (colonPos <= marker + 1 || colonPos >= nestedStart) return -1;
+        if (!isValidTagNameRange(source, marker + 1, colonPos)) return -1;
+
+        int argIndex = 0;
+        for (int k = colonPos; k < nestedStart; k++) {
+            if (source.charAt(k) == ':') {
+                argIndex++;
+                if (argIndex > 30) return -1;
+            }
+        }
+
+        char inQuote = 0;
+        for (int pos = nestedStart; pos < length; pos++) {
+            char c = source.charAt(pos);
+            if (inQuote != 0) {
+                if (c == '\\' && pos + 1 < length) {
+                    char next = source.charAt(pos + 1);
+                    if (next == inQuote || next == '\\') {
+                        pos++;
+                        continue;
+                    }
+                }
+                if (c == inQuote) {
+                    inQuote = 0;
+                }
+                continue;
+            }
+
+            if (c == '\\' && pos + 1 < length && source.charAt(pos + 1) == '<') {
+                return -1;
+            }
+            if (c == '\'' || c == '"') {
+                if (source.indexOf(c, pos + 1) == -1) return -1;
+                inQuote = c;
+                continue;
+            }
+            if (c == '<') {
+                int innerEnd = findNestedSimpleTagEnd(source, pos, length);
+                if (innerEnd < 0) return -1;
+                pos = innerEnd;
+                continue;
+            }
+            if (c == ':') {
+                if (!(pos + 2 < length && source.charAt(pos + 1) == '/' && source.charAt(pos + 2) == '/')) {
+                    argIndex++;
+                    if (argIndex > 30) return -1;
+                }
+                continue;
+            }
+            if (c == '>') {
+                return pos;
+            }
+        }
+
+        return -1;
+    }
+
+    private static int findNestedSimpleTagEnd(@NonNull String source, int start, int limit) {
+        if (start + 2 >= limit || source.charAt(start + 1) == '/') return -1;
+
+        char quote = 0;
+        int nameEnd = -1;
+        for (int i = start + 1; i < limit; i++) {
+            char c = source.charAt(i);
+            if (quote != 0) {
+                if (c == '\\' && i + 1 < limit) {
+                    char next = source.charAt(i + 1);
+                    if (next == quote || next == '\\') {
+                        i++;
+                        continue;
+                    }
+                }
+                if (c == quote) {
+                    quote = 0;
+                }
+                continue;
+            }
+
+            if (c == '\\' && i + 1 < limit && source.charAt(i + 1) == '<') {
+                return -1;
+            }
+            if (c == '<') {
+                return -1;
+            }
+            if (c == '\'' || c == '"') {
+                if (source.indexOf(c, i + 1) == -1) return -1;
+                quote = c;
+                continue;
+            }
+            if (c == ':' && nameEnd < 0) {
+                nameEnd = i;
+                continue;
+            }
+            if (c == '>') {
+                int endOfName = nameEnd >= 0 ? nameEnd : (i > start + 1 && source.charAt(i - 1) == '/' ? i - 1 : i);
+                return isValidTagNameRange(source, start + 1, endOfName) ? i : -1;
+            }
+        }
+
+        return -1;
+    }
+
+    private static boolean isValidTagNameRange(@NonNull String source, int start, int end) {
+        if (start >= end) return false;
+
+        char first = source.charAt(start);
+        int idx = (first == '!' || first == '?' || first == '#') ? start + 1 : start;
+        if (idx >= end) return false;
+
+        for (int i = idx; i < end; i++) {
+            char c = source.charAt(i);
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static @NonNull String unquoteAndEscape(@NonNull String text, int start, int end) {
