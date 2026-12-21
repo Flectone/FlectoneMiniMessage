@@ -44,12 +44,12 @@ class FlectonePulseChaosTest {
             for (int i = 0; i < 120; i++) {
                 entry.getValue().run();
             }
-            TemplateJitCompiler.awaitIdle(5000);
+            fmmPulse.awaitJitIdle(5000);
             for (int i = 0; i < 20; i++) {
                 entry.getValue().run();
             }
         }
-        TemplateJitCompiler.awaitIdle(5000);
+        fmmPulse.awaitJitIdle(5000);
 
         String[][] templates = {
                 {"Chaos 01: emptyDefaultChat", getStaticString("EMPTY_DEFAULT_CHAT")},
@@ -66,14 +66,14 @@ class FlectonePulseChaosTest {
         System.out.println("\n=== Chaos Suite JIT Steady-State Tier Diagnostics ===");
         for (String[] pair : templates) {
             CompiledTemplate ct = fmmPulse.compile(pair[1]);
-            TemplateProfile p = ct.profile;
-            String tier = ct.jitRunner != null ? ct.jitRunner.tier().name() : (p != null ? p.tier.name() : "COLD");
-            int ops = p != null ? p.totalOpCount : ct.ops.size();
-            int traps = p != null ? p.trapCount : 0;
-            int recompiles = p != null ? p.recompileCount : 0;
-            int poison = p != null ? p.poisonMask : 0;
-            String reason = p != null && p.lastCompileError != null ? p.lastCompileError.toString()
-                    : (p != null && p.lastRejectReason != null ? p.lastRejectReason : "");
+            TemplateProfile p = ct.profile();
+            String tier = ct.jitRunner() != null ? ct.jitRunner().tier().name() : (p != null ? p.tier().name() : "COLD");
+            int ops = p != null ? p.totalOpCount() : ct.ops().size();
+            int traps = p != null ? p.trapCount() : 0;
+            int recompiles = p != null ? p.recompileCount() : 0;
+            int poison = p != null ? p.poisonMask() : 0;
+            String reason = p != null && p.lastCompileError() != null ? p.lastCompileError().toString()
+                    : (p != null && p.lastRejectReason() != null ? p.lastRejectReason() : "");
             System.out.printf("  %-36s | ops=%3d | tier=%-18s | traps=%3d | recompiles=%d | poison=0x%02X | %s%n",
                     pair[0], ops, tier, traps, recompiles, poison, reason);
         }

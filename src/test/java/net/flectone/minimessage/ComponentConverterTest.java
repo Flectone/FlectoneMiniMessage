@@ -24,7 +24,7 @@ class ComponentConverterTest {
 
     @Test
     void returnsSameInstanceWhenNothingNeedsParsing() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
         Component plain = Component.text("Clean text", NamedTextColor.AQUA)
                 .append(Component.text(" child", NamedTextColor.GRAY));
 
@@ -36,7 +36,7 @@ class ComponentConverterTest {
 
     @Test
     void convertsEmbeddedLegacyAndMiniMessagePreservingParentStyle() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
         Style parentStyle = Style.style(NamedTextColor.YELLOW, TextDecoration.UNDERLINED, ClickEvent.openUrl("https://flectone.net"));
         Component foreign = Component.text("&aHello <blue>World</blue>", parentStyle);
 
@@ -57,7 +57,7 @@ class ComponentConverterTest {
 
     @Test
     void convertsTranslatableArgumentsAndDeepChildren() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
         Component translatable = Component.translatable("chat.type.text",
                 Component.text("&#FF0000RedPlayer"),
                 Component.text("<gradient:#00ff00:#0000ff>Msg</gradient>")

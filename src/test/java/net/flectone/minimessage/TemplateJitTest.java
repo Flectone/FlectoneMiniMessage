@@ -45,7 +45,7 @@ class TemplateJitTest {
         for (int i = 0; i < TemplateJitCompiler.COMPILE_THRESHOLD + 5; i++) {
             fmm.deserialize(template, resolver, options);
         }
-        TemplateJitCompiler.awaitIdle(5000);
+        fmm.awaitJitIdle(5000);
     }
 
     @Test
@@ -56,8 +56,8 @@ class TemplateJitTest {
         CompiledTemplate styled = fmm.compile(STYLED_CHAT);
         warmUp(fmm, styled, TagResolver.empty(), RenderOptions.DEFAULT);
 
-        assertNotNull(styled.jitRunner, "Expected static template to be JIT compiled");
-        assertEquals(JitTier.TIER2_SPECULATIVE, styled.jitRunner.tier());
+        assertNotNull(styled.jitRunner(), "Expected static template to be JIT compiled");
+        assertEquals(JitTier.TIER2_SPECULATIVE, styled.jitRunner().tier());
         assertExactAdventure(adv, fmm.deserialize(styled, TagResolver.empty(), RenderOptions.DEFAULT), STYLED_CHAT, TagResolver.empty());
 
         // Trap 1: extra resolver shadows <gray>
@@ -73,8 +73,8 @@ class TemplateJitTest {
         // Gradient + emoji static folding
         CompiledTemplate grad = fmm.compile(GRADIENT_EMOJI);
         warmUp(fmm, grad, TagResolver.empty(), RenderOptions.DEFAULT);
-        assertNotNull(grad.jitRunner);
-        assertEquals(JitTier.TIER2_SPECULATIVE, grad.jitRunner.tier());
+        assertNotNull(grad.jitRunner());
+        assertEquals(JitTier.TIER2_SPECULATIVE, grad.jitRunner().tier());
         assertExactAdventure(adv, fmm.deserialize(grad, TagResolver.empty(), RenderOptions.DEFAULT), GRADIENT_EMOJI, TagResolver.empty());
 
         // Legacy pipeline cached + JIT
@@ -82,7 +82,7 @@ class TemplateJitTest {
         for (int i = 0; i < TemplateJitCompiler.COMPILE_THRESHOLD + 5; i++) {
             fmm.deserialize(MIXED_LEGACY, legacyOpts);
         }
-        TemplateJitCompiler.awaitIdle(5000);
+        fmm.awaitJitIdle(5000);
         Component legacyActual = fmm.deserialize(MIXED_LEGACY, legacyOpts);
         assertExactAdventure(adv, legacyActual, fmm.convertLegacy(MIXED_LEGACY), TagResolver.empty());
     }
@@ -101,8 +101,8 @@ class TemplateJitTest {
         CompiledTemplate template = fmm.compile(COMPLEX_CHAT);
         warmUp(fmm, template, blueTheme, RenderOptions.DEFAULT);
 
-        assertNotNull(template.jitRunner, "Expected dynamic chat template to be JIT compiled");
-        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner.tier());
+        assertNotNull(template.jitRunner(), "Expected dynamic chat template to be JIT compiled");
+        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner().tier());
         assertExactAdventure(adv, fmm.deserialize(template, blueTheme, RenderOptions.DEFAULT), COMPLEX_CHAT, blueTheme);
 
         // Varying player/message values stay on Tier 2 with zero traps
@@ -112,8 +112,8 @@ class TemplateJitTest {
                 .resolver(Placeholder.unparsed("message", ""))
                 .build();
         assertExactAdventure(adv, fmm.deserialize(template, otherPlayer, RenderOptions.DEFAULT), COMPLEX_CHAT, otherPlayer);
-        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner.tier());
-        assertEquals(0, template.profile.trapCount);
+        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner().tier());
+        assertEquals(0, template.profile().trapCount());
 
         // Sustained theme change triggers PREPROCESS_VALUE_CHANGED traps -> recompiles to TIER1_CONSERVATIVE
         TagResolver redTheme = TagResolver.builder()
@@ -125,20 +125,20 @@ class TemplateJitTest {
         for (int i = 0; i < 4; i++) {
             assertExactAdventure(adv, fmm.deserialize(template, redTheme, RenderOptions.DEFAULT), COMPLEX_CHAT, redTheme);
         }
-        TemplateJitCompiler.awaitIdle(5000);
+        fmm.awaitJitIdle(5000);
 
-        assertNotNull(template.jitRunner, "Expected conservative Tier 1 runner after deopt");
-        assertEquals(JitTier.TIER1_CONSERVATIVE, template.jitRunner.tier());
+        assertNotNull(template.jitRunner(), "Expected conservative Tier 1 runner after deopt");
+        assertEquals(JitTier.TIER1_CONSERVATIVE, template.jitRunner().tier());
 
         // Tier 1 handles arbitrary new theme colors without trapping
-        int trapsBefore = template.profile.trapCount;
+        int trapsBefore = template.profile().trapCount();
         TagResolver greenTheme = TagResolver.builder()
                 .resolver(TagResolver.resolver("fcolor", (a, c) -> Tag.preProcessParsed(a.hasNext() && a.pop().value().equals("1") ? "<#00FF88>" : "<bold>")))
                 .resolver(Placeholder.unparsed("player", "Notch"))
                 .resolver(Placeholder.unparsed("message", "Dynamic style in Tier 1!"))
                 .build();
         assertExactAdventure(adv, fmm.deserialize(template, greenTheme, RenderOptions.DEFAULT), COMPLEX_CHAT, greenTheme);
-        assertEquals(trapsBefore, template.profile.trapCount, "Tier 1 should not trap on dynamic single-style PreProcess");
+        assertEquals(trapsBefore, template.profile().trapCount(), "Tier 1 should not trap on dynamic single-style PreProcess");
 
         // Multi-tag style (<red><b>) is now handled natively in Tier 1 without trapping!
         TagResolver multiStyleTheme = TagResolver.builder()
@@ -147,7 +147,7 @@ class TemplateJitTest {
                 .resolver(Placeholder.unparsed("message", "Multi-style in Tier 1!"))
                 .build();
         assertExactAdventure(adv, fmm.deserialize(template, multiStyleTheme, RenderOptions.DEFAULT), COMPLEX_CHAT, multiStyleTheme);
-        assertEquals(trapsBefore, template.profile.trapCount, "Tier 1 should handle multi-style PreProcess without trapping");
+        assertEquals(trapsBefore, template.profile().trapCount(), "Tier 1 should handle multi-style PreProcess without trapping");
 
         // Now break frame-only structure with text + style ("<red>PREFIX ") -> traps to interpreter safely
         TagResolver textAndStyleTheme = TagResolver.builder()
@@ -158,9 +158,9 @@ class TemplateJitTest {
         for (int i = 0; i < 4; i++) {
             assertExactAdventure(adv, fmm.deserialize(template, textAndStyleTheme, RenderOptions.DEFAULT), COMPLEX_CHAT, textAndStyleTheme);
         }
-        TemplateJitCompiler.awaitIdle(5000);
-        assertTrue(template.profile.trapCount > trapsBefore);
-        assertTrue(template.profile.isPoisoned(TemplateProfile.POISON_PREPROCESS_STYLE));
+        fmm.awaitJitIdle(5000);
+        assertTrue(template.profile().trapCount() > trapsBefore);
+        assertTrue(template.profile().isPoisoned(TemplateProfile.POISON_PREPROCESS_STYLE));
     }
 
     @Test
@@ -173,8 +173,8 @@ class TemplateJitTest {
         CompiledTemplate template = fmm.compile(src);
         warmUp(fmm, template, insertingPlayer, RenderOptions.DEFAULT);
 
-        assertNotNull(template.jitRunner);
-        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner.tier());
+        assertNotNull(template.jitRunner());
+        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner().tier());
         assertExactAdventure(adv, fmm.deserialize(template, insertingPlayer, RenderOptions.DEFAULT), src, insertingPlayer);
 
         // Now <player> becomes a PreProcess tag -> must substitute inside click command!
@@ -183,8 +183,8 @@ class TemplateJitTest {
             Component actual = fmm.deserialize(template, preProcessPlayer, RenderOptions.DEFAULT);
             assertExactAdventure(adv, actual, src, preProcessPlayer);
         }
-        TemplateJitCompiler.awaitIdle(5000);
-        assertTrue(template.profile.isPoisoned(TemplateProfile.POISON_STATIC_CLICK_ARG));
+        fmm.awaitJitIdle(5000);
+        assertTrue(template.profile().isPoisoned(TemplateProfile.POISON_STATIC_CLICK_ARG));
     }
 
     @Test
@@ -197,8 +197,8 @@ class TemplateJitTest {
         CompiledTemplate template = fmm.compile(src);
         warmUp(fmm, template, leaf, RenderOptions.DEFAULT);
 
-        assertNotNull(template.jitRunner);
-        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner.tier());
+        assertNotNull(template.jitRunner());
+        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner().tier());
 
         // Switch <user> to a styling tag (allowsChildren == true)
         TagResolver stylingUser = TagResolver.resolver("user", (a, c) -> Tag.styling(NamedTextColor.GOLD));
@@ -228,8 +228,8 @@ class TemplateJitTest {
             assertExactAdventure(adv, fmm.deserialize(template, TagResolver.empty(), RenderOptions.DEFAULT), src, TagResolver.empty());
         }
 
-        assertNotNull(template.jitRunner);
-        assertEquals(JitTier.FALLBACK_DIRECT, template.jitRunner.tier());
+        assertNotNull(template.jitRunner());
+        assertEquals(JitTier.FALLBACK_DIRECT, template.jitRunner().tier());
 
         // Override <upper> via extraResolver -> must trap out of FALLBACK_DIRECT!
         TagResolver overrideUpper = Placeholder.unparsed("upper", "PLAIN");
@@ -258,7 +258,7 @@ class TemplateJitTest {
         for (String payload : payloads) {
             CompiledTemplate template = fmm.compile(payload);
             warmUp(fmm, template, resolver, RenderOptions.DEFAULT);
-            assertNotNull(template.jitRunner, "Payload should compile safely without injection: " + payload);
+            assertNotNull(template.jitRunner(), "Payload should compile safely without injection: " + payload);
             assertExactAdventure(adv, fmm.deserialize(template, resolver, RenderOptions.DEFAULT), payload, resolver);
         }
     }
@@ -277,8 +277,8 @@ class TemplateJitTest {
         CompiledTemplate template = fmm.compile(src);
         warmUp(fmm, template, resolver, RenderOptions.DEFAULT);
 
-        assertNotNull(template.jitRunner);
-        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner.tier());
+        assertNotNull(template.jitRunner());
+        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner().tier());
         assertExactAdventure(adv, fmm.deserialize(template, resolver, RenderOptions.DEFAULT), src, resolver);
     }
 
@@ -290,7 +290,7 @@ class TemplateJitTest {
 
         CompiledTemplate template = standardEngine.compile(STYLED_CHAT);
         warmUp(standardEngine, template, TagResolver.empty(), RenderOptions.DEFAULT);
-        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner.tier());
+        assertEquals(JitTier.TIER2_SPECULATIVE, template.jitRunner().tier());
 
         // Passing the same compiled template to an engine with empty defaultTags MUST trap and NOT return styled result!
         Component emptyResult = emptyEngine.deserialize(template, TagResolver.empty(), RenderOptions.DEFAULT);
@@ -343,32 +343,94 @@ class TemplateJitTest {
             pool.shutdownNow();
         }
 
-        TemplateJitCompiler.awaitIdle(5000);
-        assertNotNull(template.jitRunner, "Concurrent hot template should promote cleanly without skipping threshold");
+        fmm.awaitJitIdle(5000);
+        assertNotNull(template.jitRunner(), "Concurrent hot template should promote cleanly without skipping threshold");
     }
 
     @Test
-    void shutdownJitStopsWorkerCleanlyAndRestartsLazilyOnDemand() {
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().build();
+    void closeStopsWorkerCleanlyNeverResurrectsAndIsolatesNewInstances() {
         MiniMessage adv = MiniMessage.miniMessage();
-
-        String src1 = "<#11AAFF>ReloadTest1 <player>";
         TagResolver res = Placeholder.unparsed("player", "Tester");
-        CompiledTemplate t1 = fmm.compile(src1);
-        warmUp(fmm, t1, res, RenderOptions.DEFAULT);
-        assertNotNull(t1.jitRunner);
-        assertTrue(TemplateJitCompiler.isWorkerAlive());
 
-        FlectoneMiniMessage.shutdownJit();
-        assertFalse(TemplateJitCompiler.isWorkerAlive(), "Worker thread must stop cleanly on shutdownJit()");
+        FlectoneMiniMessage oldEngine = FlectoneMiniMessage.builder().build();
+        String src1 = "<#11AAFF>ReloadTest1 <player>";
+        CompiledTemplate t1 = oldEngine.compile(src1);
+        warmUp(oldEngine, t1, res, RenderOptions.DEFAULT);
+        assertNotNull(t1.jitRunner());
+        assertTrue(oldEngine.isJitWorkerAlive());
 
-        // Subsequent compilation must lazily spin up a new worker and succeed
-        String src2 = "<#22BBFF>ReloadTest2 <player>";
-        CompiledTemplate t2 = fmm.compile(src2);
-        warmUp(fmm, t2, res, RenderOptions.DEFAULT);
-        assertNotNull(t2.jitRunner);
-        assertEquals(JitTier.TIER2_SPECULATIVE, t2.jitRunner.tier());
-        assertExactAdventure(adv, fmm.deserialize(t2, res, RenderOptions.DEFAULT), src2, res);
+        // Close old instance -> worker thread stops, closed flag set
+        oldEngine.close();
+        assertTrue(oldEngine.isClosed());
+        assertFalse(oldEngine.isJitWorkerAlive(), "Worker thread must stop cleanly on close()");
+
+        // Late in-flight renders on closed instance still return exact output without resurrecting the worker!
+        String lateSrc = "<#33CCFF>LateRender <player>";
+        for (int i = 0; i < TemplateJitCompiler.COMPILE_THRESHOLD + 10; i++) {
+            assertExactAdventure(adv, oldEngine.deserialize(lateSrc, res), lateSrc, res);
+        }
+        assertFalse(oldEngine.isJitWorkerAlive(), "Closed engine must never resurrect its worker thread");
+
+        // Fresh replacement instance (IoC reload) works independently with its own worker & caches
+        try (FlectoneMiniMessage newEngine = FlectoneMiniMessage.builder().build()) {
+            String src2 = "<#22BBFF>ReloadTest2 <player>";
+            CompiledTemplate t2 = newEngine.compile(src2);
+            warmUp(newEngine, t2, res, RenderOptions.DEFAULT);
+            assertNotNull(t2.jitRunner());
+            assertEquals(JitTier.TIER2_SPECULATIVE, t2.jitRunner().tier());
+            assertTrue(newEngine.isJitWorkerAlive());
+            assertExactAdventure(adv, newEngine.deserialize(t2, res, RenderOptions.DEFAULT), src2, res);
+        }
+    }
+
+    @Test
+    void concurrentCloseVsEnqueueAndAwaitIdleNeverLeaksWorkerOrHangs() throws Exception {
+        TagResolver res = Placeholder.unparsed("player", "Stress");
+        FlectoneMiniMessageProperties fastProps = FlectoneMiniMessageProperties.builder()
+                .jitProfileStartThreshold(1)
+                .jitCompileThreshold(2)
+                .build();
+
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            for (int round = 0; round < 20; round++) {
+                FlectoneMiniMessage engine = FlectoneMiniMessage.builder().properties(fastProps).build();
+                String src = "<#55CCFF>StressRound" + round + " <player>";
+                CompiledTemplate template = engine.compile(src);
+
+                List<Callable<Void>> tasks = List.of(
+                        () -> {
+                            for (int i = 0; i < 30; i++) {
+                                engine.deserialize(template, res, RenderOptions.DEFAULT);
+                            }
+                            return null;
+                        },
+                        () -> {
+                            for (int i = 0; i < 30; i++) {
+                                engine.deserialize(template, res, RenderOptions.DEFAULT);
+                            }
+                            return null;
+                        },
+                        () -> {
+                            engine.awaitJitIdle(2000);
+                            return null;
+                        },
+                        () -> {
+                            engine.close();
+                            return null;
+                        }
+                );
+
+                for (Future<Void> f : pool.invokeAll(tasks)) {
+                    f.get();
+                }
+
+                assertTrue(engine.isClosed());
+                assertFalse(engine.isJitWorkerAlive(), "No zombie JIT worker may survive concurrent close (round " + round + ")");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
 }

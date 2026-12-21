@@ -29,11 +29,11 @@ final class TemplateShape {
     }
 
     static @NonNull String describe(@NonNull CompiledTemplate template, @Nullable TemplateProfile profile) {
-        if (template.plainComponent != null) {
+        if (template.plainComponent() != null) {
             return "PLAIN";
         }
         StringBuilder sb = new StringBuilder(64);
-        appendOps(template.ops, profile, 0, sb);
+        appendOps(template.ops(), profile, 0, sb);
         return sb.isEmpty() ? "EMPTY" : sb.toString();
     }
 
@@ -105,11 +105,11 @@ final class TemplateShape {
                 tok.append(":INV");
             } else if (open.compiled instanceof HoverTag hover && hover.staticStyle() == null && depth < MAX_HOVER_DEPTH) {
                 tok.append('(');
-                appendOps(hover.template().ops, profile, depth + 1, tok);
+                appendOps(hover.template().ops(), profile, depth + 1, tok);
                 tok.append(')');
             }
         } else {
-            tok.append("C:").append(siteKindCode(profile, open.siteIndex));
+            tok.append("C:").append(siteKindCode(profile, open.siteIndex()));
         }
 
         if (open.unquotedDynamicArgMask != 0) {

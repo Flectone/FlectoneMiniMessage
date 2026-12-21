@@ -19,6 +19,8 @@ import org.jspecify.annotations.Nullable;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -32,6 +34,7 @@ public final class CompiledTemplate {
     public static final CompiledTemplate EMPTY = new CompiledTemplate("", Component.empty(), List.of(), Set.of());
 
     private static final TokenParser.TagProvider NOOP_PROVIDER = (name, args, token) -> null;
+    private static final String[] EMPTY_STRINGS = new String[0];
 
     static final ArgumentQueue EMPTY_QUEUE = new ArgumentQueue() {
         @Override
@@ -71,14 +74,14 @@ public final class CompiledTemplate {
 
     @Getter
     @Accessors(fluent = true)
-    final @NonNull String source;
-    final @Nullable Component plainComponent;
-    final @NonNull List<TemplateOp> ops;
-    private volatile @Nullable Set<String> presentTags;
+    private final @NonNull String source;
+    private final @Nullable Component plainComponent;
+    private final @NonNull List<TemplateOp> ops;
+    private final @NonNull Set<String> presentTags;
 
-    int hits;
-    volatile @Nullable TemplateProfile profile;
-    volatile @Nullable JitRunner jitRunner;
+    private final AtomicInteger hits = new AtomicInteger();
+    private final AtomicReference<@Nullable TemplateProfile> profile = new AtomicReference<>();
+    private volatile @Nullable JitRunner jitRunner;
 
     CompiledTemplate(@NonNull String source,
                      @Nullable Component plainComponent,
@@ -87,31 +90,52 @@ public final class CompiledTemplate {
         this.source = source;
         this.plainComponent = plainComponent;
         this.ops = ops;
-        this.presentTags = presentTags;
+        this.presentTags = presentTags != null ? presentTags : computePresentTags(ops);
+    }
+
+    @Nullable Component plainComponent() {
+        return plainComponent;
+    }
+
+    @NonNull List<TemplateOp> ops() {
+        return ops;
+    }
+
+    int incrementHits() {
+        return hits.incrementAndGet();
+    }
+
+    @Nullable TemplateProfile profile() {
+        return profile.get();
+    }
+
+    @Nullable JitRunner jitRunner() {
+        return jitRunner;
+    }
+
+    void setJitRunner(@Nullable JitRunner runner) {
+        this.jitRunner = runner;
     }
 
     @NonNull TemplateProfile getOrCreateProfile() {
-        TemplateProfile existing = this.profile;
+        TemplateProfile existing = this.profile.get();
         if (existing != null) return existing;
-        synchronized (this) {
-            if (this.profile == null) {
-                this.profile = new TemplateProfile(this);
-            }
-            return this.profile;
-        }
+        TemplateProfile created = new TemplateProfile(this);
+        return this.profile.compareAndSet(null, created) ? created : this.profile.get();
     }
 
     /**
-     * Returns the lowercase names of all tags referenced by this template, computed lazily on first access.
+     * Returns the lowercase names of all tags referenced by this template.
      *
      * @return an unmodifiable set of tag names
      */
     public @NonNull Set<String> presentTags() {
-        if (presentTags != null) return presentTags;
+        return presentTags;
+    }
 
+    private static @NonNull Set<String> computePresentTags(@NonNull List<TemplateOp> ops) {
         if (ops.isEmpty()) {
-            presentTags = Set.of();
-            return presentTags;
+            return Set.of();
         }
 
         Set<String> tags = new HashSet<>();
@@ -140,8 +164,7 @@ public final class CompiledTemplate {
             }
         }
 
-        presentTags = tags.isEmpty() ? Set.of() : Set.copyOf(tags);
-        return presentTags;
+        return tags.isEmpty() ? Set.of() : Set.copyOf(tags);
     }
 
     /**
@@ -217,9 +240,9 @@ public final class CompiledTemplate {
         final int unquotedDynamicArgMask;
         final @Nullable StandardTag standardTag;
         final @Nullable CompiledTag compiled;
-        int siteIndex = -1;
-        private volatile @Nullable List<Tag.Argument> staticArgs;
-        private volatile @Nullable String @Nullable [] singleDynamicArgTagNames;
+        final int siteIndex;
+        private final @NonNull List<Tag.Argument> staticArgs;
+        private final @Nullable String @NonNull [] singleDynamicArgTagNames;
 
         OpenTagOp(@NonNull String raw,
                   @NonNull String name,
@@ -228,7 +251,8 @@ public final class CompiledTemplate {
                   boolean hasDynamicArgs,
                   int unquotedDynamicArgMask,
                   @Nullable StandardTag standardTag,
-                  @Nullable CompiledTag compiled) {
+                  @Nullable CompiledTag compiled,
+                  int siteIndex) {
             this.raw = raw;
             this.name = name;
             this.arguments = arguments;
@@ -237,19 +261,29 @@ public final class CompiledTemplate {
             this.unquotedDynamicArgMask = unquotedDynamicArgMask;
             this.standardTag = standardTag;
             this.compiled = compiled;
+            this.siteIndex = siteIndex;
+            this.staticArgs = arguments.isEmpty()
+                    ? List.of()
+                    : arguments.stream().map(CompiledTemplate::createArgument).toList();
+            if (hasDynamicArgs && !arguments.isEmpty()) {
+                String[] names = new String[arguments.size()];
+                for (int i = 0; i < arguments.size(); i++) {
+                    names[i] = extractSingleSimpleTagName(arguments.get(i));
+                }
+                this.singleDynamicArgTagNames = names;
+            } else {
+                this.singleDynamicArgTagNames = EMPTY_STRINGS;
+            }
+        }
+
+        int siteIndex() {
+            return siteIndex;
         }
 
         @Nullable String singleDynamicArgTagName(int argIndex) {
-            if (!hasDynamicArgs || argIndex < 0 || argIndex >= arguments.size()) return null;
-            String[] cached = this.singleDynamicArgTagNames;
-            if (cached == null) {
-                cached = new String[arguments.size()];
-                for (int i = 0; i < arguments.size(); i++) {
-                    cached[i] = extractSingleSimpleTagName(arguments.get(i));
-                }
-                this.singleDynamicArgTagNames = cached;
-            }
-            return cached[argIndex];
+            return argIndex >= 0 && argIndex < singleDynamicArgTagNames.length
+                    ? singleDynamicArgTagNames[argIndex]
+                    : null;
         }
 
         private static @Nullable String extractSingleSimpleTagName(@NonNull String arg) {
@@ -267,15 +301,7 @@ public final class CompiledTemplate {
         }
 
         @NonNull List<Tag.Argument> staticArgs() {
-            if (staticArgs != null) return staticArgs;
-            if (arguments.isEmpty()) {
-                staticArgs = List.of();
-                return staticArgs;
-            }
-
-            List<Tag.Argument> built = arguments.stream().map(CompiledTemplate::createArgument).toList();
-            staticArgs = built;
-            return built;
+            return staticArgs;
         }
 
     }

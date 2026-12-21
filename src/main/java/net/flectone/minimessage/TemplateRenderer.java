@@ -66,6 +66,7 @@ final class TemplateRenderer {
     private final Function<String, CompiledTemplate> templateLookup;
     private final RenderOptions options;
     private final @Nullable TemplateProfile profile;
+    private final int maxPreProcessDepth;
 
     private final StringBuilder text = new StringBuilder();
     private final List<Frame> stack = new ArrayList<>();
@@ -83,6 +84,18 @@ final class TemplateRenderer {
                      @NonNull Function<String, CompiledTemplate> templateLookup,
                      @NonNull RenderOptions options,
                      @Nullable TemplateProfile profile) {
+        this(resolver, fastTagsMask, fallbackMiniMessage, context, templateLookup, options, profile,
+                FlectoneMiniMessageProperties.DEFAULTS.maxPreprocessDepth());
+    }
+
+    TemplateRenderer(@NonNull TagResolver resolver,
+                     int fastTagsMask,
+                     @NonNull MiniMessage fallbackMiniMessage,
+                     @NonNull Context context,
+                     @NonNull Function<String, CompiledTemplate> templateLookup,
+                     @NonNull RenderOptions options,
+                     @Nullable TemplateProfile profile,
+                     int maxPreProcessDepth) {
         this.resolver = resolver;
         this.fastTagsMask = fastTagsMask;
         this.fallbackMiniMessage = fallbackMiniMessage;
@@ -90,6 +103,7 @@ final class TemplateRenderer {
         this.templateLookup = templateLookup;
         this.options = options;
         this.profile = profile;
+        this.maxPreProcessDepth = Math.max(1, maxPreProcessDepth);
         this.stack.add(Frame.styleFrame(null, List.of(), Style.empty()));
     }
 
@@ -117,11 +131,12 @@ final class TemplateRenderer {
     }
 
     @Nullable Component render(@NonNull CompiledTemplate template) {
-        if (template.plainComponent != null) {
-            return template.plainComponent;
+        Component plain = template.plainComponent();
+        if (plain != null) {
+            return plain;
         }
 
-        executeOps(template.ops);
+        executeOps(template.ops());
         if (unsupported) return null;
 
         flushText();
@@ -146,7 +161,7 @@ final class TemplateRenderer {
     }
 
     private void handleOpenTag(@NonNull OpenTagOp op) {
-        TemplateProfile.TagSiteProfile site = profile != null ? profile.site(op.siteIndex) : null;
+        TemplateProfile.TagSiteProfile site = profile != null && preProcessDepth == 0 ? profile.site(op.siteIndex()) : null;
 
         if (isStandardOwned(op.name, op.standardTag)) {
             if (op.compiled != null) {
@@ -306,10 +321,11 @@ final class TemplateRenderer {
             case HoverTag hover -> {
                 Style style = hover.staticStyle();
                 if (style == null) {
-                    Component hoverText = new TemplateRenderer(resolver, fastTagsMask, fallbackMiniMessage, context, templateLookup, options, profile)
+                    Component hoverText = new TemplateRenderer(resolver, fastTagsMask, fallbackMiniMessage, context, templateLookup, options,
+                            preProcessDepth == 0 ? profile : null, maxPreProcessDepth)
                             .render(hover.template());
                     if (hoverText == null) {
-                        hoverText = fallbackMiniMessage.deserialize(hover.template().source, resolver);
+                        hoverText = fallbackMiniMessage.deserialize(hover.template().source(), resolver);
                     }
 
                     style = Style.style(HoverEvent.showText(hoverText));
@@ -364,24 +380,26 @@ final class TemplateRenderer {
             return;
         }
 
-        if (preProcessDepth >= MAX_PREPROCESS_DEPTH) {
+        if (preProcessDepth >= maxPreProcessDepth) {
             if (site != null) site.recordPoly();
             text.append(op.raw);
             return;
         }
 
         CompiledTemplate inner = templateLookup.apply(value);
+        Component innerPlain = inner.plainComponent();
+        List<TemplateOp> innerOps = inner.ops();
         if (site != null) {
             if (value.isEmpty()) {
                 site.recordPreProcessVarFrame();
-            } else if (inner.plainComponent != null) {
+            } else if (innerPlain != null) {
                 if (value.indexOf('<') < 0 && value.indexOf('\\') < 0) {
                     site.recordPreProcessPlain();
                 } else {
                     site.recordPoly();
                 }
-            } else if (inner.ops.size() == 1
-                    && inner.ops.getFirst() instanceof OpenTagOp exp
+            } else if (innerOps.size() == 1
+                    && innerOps.getFirst() instanceof OpenTagOp exp
                     && !exp.selfClosing
                     && exp.standardTag != null) {
                 if (exp.compiled instanceof StyleTag styleTag) {
@@ -393,15 +411,15 @@ final class TemplateRenderer {
                 } else {
                     site.recordPoly();
                 }
-            } else if (isAllOpeningStyleTags(inner.ops)) {
+            } else if (isAllOpeningStyleTags(innerOps)) {
                 site.recordPreProcessVarFrame();
             } else {
                 site.recordPoly();
             }
         }
 
-        if (inner.plainComponent != null) {
-            String plain = ((TextComponent) inner.plainComponent).content();
+        if (innerPlain != null) {
+            String plain = ((TextComponent) innerPlain).content();
             if (!plain.isEmpty()) {
                 text.append(plain);
             }
@@ -415,7 +433,7 @@ final class TemplateRenderer {
         preProcessDepth++;
 
         try {
-            executeOps(inner.ops);
+            executeOps(innerOps);
         } finally {
             resetDepth = previousResetDepth;
             preProcessDepth--;
@@ -616,7 +634,7 @@ final class TemplateRenderer {
         if (value.indexOf('<') < 0) return value;
 
         String current = value;
-        for (int pass = 0; pass < MAX_PREPROCESS_DEPTH && current.indexOf('<') >= 0; pass++) {
+        for (int pass = 0; pass < maxPreProcessDepth && current.indexOf('<') >= 0; pass++) {
             String next = resolvePreProcessPassChecked(current, isLastArg);
             if (next == null) return null;
             if (next.equals(current)) break;
@@ -660,7 +678,7 @@ final class TemplateRenderer {
             }
 
             CompiledTemplate compiled = templateLookup.apply(source.substring(i, tagEnd + 1));
-            if (compiled.ops.size() != 1 || !(compiled.ops.getFirst() instanceof OpenTagOp open)) {
+            if (compiled.ops().size() != 1 || !(compiled.ops().getFirst() instanceof OpenTagOp open)) {
                 markUnsupported(FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                 return null;
             }
@@ -723,7 +741,7 @@ final class TemplateRenderer {
         if (value.indexOf('<') < 0) return value;
 
         String current = value;
-        for (int pass = 0; pass < MAX_PREPROCESS_DEPTH && current.indexOf('<') >= 0; pass++) {
+        for (int pass = 0; pass < maxPreProcessDepth && current.indexOf('<') >= 0; pass++) {
             String next = resolvePreProcessPass(current);
             if (next.equals(current)) break;
             current = next;
@@ -754,7 +772,7 @@ final class TemplateRenderer {
 
             if (source.charAt(i + 1) != '/') {
                 CompiledTemplate compiled = templateLookup.apply(source.substring(i, tagEnd + 1));
-                if (compiled.ops.size() == 1 && compiled.ops.getFirst() instanceof OpenTagOp open) {
+                if (compiled.ops().size() == 1 && compiled.ops().getFirst() instanceof OpenTagOp open) {
                     Tag tag = resolvePreProcessOnly(open);
                     if (tag instanceof PreProcess preProcess) {
                         if (out == null) {

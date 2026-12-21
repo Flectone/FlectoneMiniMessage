@@ -42,24 +42,33 @@ import java.util.function.Function;
  */
 final class TemplateCompiler {
 
-    private static final int MAX_HOVER_COMPILE_DEPTH = 6;
-    private static final int MAX_COLOR_CACHE_SIZE = 512;
-
     private static final Style SHADOW_NONE = Style.style(ShadowColor.none());
-    private static final ConcurrentHashMap<String, TextColor> COLOR_CACHE = new ConcurrentHashMap<>(64);
+
+    private final int maxHoverCompileDepth;
+    private final int maxColorCacheSize;
+    private final @Nullable ConcurrentHashMap<String, TextColor> colorCache;
 
     private enum LexState {
         NORMAL, TAG, QUOTED
     }
 
-    private TemplateCompiler() {
+    TemplateCompiler(@NonNull FlectoneMiniMessageProperties props) {
+        this.maxHoverCompileDepth = props.maxHoverCompileDepth();
+        this.maxColorCacheSize = props.colorCacheSize();
+        this.colorCache = maxColorCacheSize > 0 ? new ConcurrentHashMap<>(64) : null;
     }
 
-    static @NonNull CompiledTemplate compile(@NonNull String source) {
-        return compile(source, 0);
+    void clearColorCache() {
+        if (colorCache != null) {
+            colorCache.clear();
+        }
     }
 
-    private static @NonNull CompiledTemplate compile(@NonNull String source, int hoverDepth) {
+    @NonNull CompiledTemplate compile(@NonNull String source) {
+        return compile(source, 0, new int[1]);
+    }
+
+    private @NonNull CompiledTemplate compile(@NonNull String source, int hoverDepth, int[] nextSiteIndex) {
         if (source.isEmpty()) return CompiledTemplate.EMPTY;
 
         int firstOpen = source.indexOf('<');
@@ -158,7 +167,7 @@ final class TemplateCompiler {
                         int bodyStart = closing ? marker + 2 : marker + 1;
                         int bodyEnd = selfClosing ? i - 1 : i;
 
-                        TemplateOp op = parseTagOp(source, marker, currentTokenEnd, bodyStart, bodyEnd, closing, selfClosing, hoverDepth);
+                        TemplateOp op = parseTagOp(source, marker, currentTokenEnd, bodyStart, bodyEnd, closing, selfClosing, hoverDepth, nextSiteIndex);
                         if (op == null) {
                             appendUnescapedText(source, marker, currentTokenEnd, hasBackslash, literal);
                         } else {
@@ -188,7 +197,7 @@ final class TemplateCompiler {
                         int bodyStart = marker + 1;
                         int bodyEnd = selfClosing ? outerEnd - 1 : outerEnd;
 
-                        TemplateOp op = parseTagOp(source, marker, currentTokenEnd, bodyStart, bodyEnd, false, selfClosing, hoverDepth);
+                        TemplateOp op = parseTagOp(source, marker, currentTokenEnd, bodyStart, bodyEnd, false, selfClosing, hoverDepth, nextSiteIndex);
                         if (op == null) {
                             appendUnescapedText(source, marker, currentTokenEnd, hasBackslash, literal);
                         } else {
@@ -245,14 +254,15 @@ final class TemplateCompiler {
         return new CompiledTemplate(source, null, List.copyOf(ops), null);
     }
 
-    private static @Nullable TemplateOp parseTagOp(@NonNull String source,
-                                                   int tokenStart,
-                                                   int tokenEnd,
-                                                   int bodyStart,
-                                                   int bodyEnd,
-                                                   boolean closing,
-                                                   boolean selfClosing,
-                                                   int hoverDepth) {
+    private @Nullable TemplateOp parseTagOp(@NonNull String source,
+                                            int tokenStart,
+                                            int tokenEnd,
+                                            int bodyStart,
+                                            int bodyEnd,
+                                            boolean closing,
+                                            boolean selfClosing,
+                                            int hoverDepth,
+                                            int[] nextSiteIndex) {
         if (bodyStart >= bodyEnd) return null;
 
         String raw = source.substring(tokenStart, tokenEnd);
@@ -272,6 +282,7 @@ final class TemplateCompiler {
             return new CloseTagOp(raw, name, arguments, standardTag);
         }
 
+        int siteIndex = nextSiteIndex[0]++;
         boolean hasDynamicArgs = false;
         for (String arg : arguments) {
             if (arg.indexOf('<') >= 0) {
@@ -282,23 +293,25 @@ final class TemplateCompiler {
 
         int unquotedDynamicArgMask = unquotedDynamicMaskOut[0];
         CompiledTag compiled = standardTag != null
-                ? compileStandardTag(standardTag, name, arguments, hasDynamicArgs, unquotedDynamicArgMask, hoverDepth)
+                ? compileStandardTag(standardTag, name, arguments, hasDynamicArgs, unquotedDynamicArgMask, hoverDepth, nextSiteIndex)
                 : null;
 
-        return new OpenTagOp(raw, name, arguments, selfClosing, hasDynamicArgs, unquotedDynamicArgMask, standardTag, compiled);
+        return new OpenTagOp(raw, name, arguments, selfClosing, hasDynamicArgs, unquotedDynamicArgMask, standardTag, compiled, siteIndex);
     }
 
-    private static @Nullable CompiledTag compileStandardTag(@NonNull StandardTag standardTag,
-                                                            @NonNull String name,
-                                                            @NonNull List<String> arguments,
-                                                            boolean hasDynamicArgs,
-                                                            int unquotedDynamicArgMask,
-                                                            int hoverDepth) {
+    private @Nullable CompiledTag compileStandardTag(@NonNull StandardTag standardTag,
+                                                     @NonNull String name,
+                                                     @NonNull List<String> arguments,
+                                                     boolean hasDynamicArgs,
+                                                     int unquotedDynamicArgMask,
+                                                     int hoverDepth,
+                                                     int[] nextSiteIndex) {
         if (standardTag == StandardTag.HOVER) {
             if (unquotedDynamicArgMask != 0) return null;
-            if (arguments.size() >= 2 && arguments.get(0).equalsIgnoreCase("show_text") && hoverDepth < MAX_HOVER_COMPILE_DEPTH) {
-                CompiledTemplate inner = compile(arguments.get(1), hoverDepth + 1);
-                Style staticStyle = inner.plainComponent != null ? Style.style(HoverEvent.showText(inner.plainComponent)) : null;
+            if (arguments.size() >= 2 && arguments.get(0).equalsIgnoreCase("show_text") && hoverDepth < maxHoverCompileDepth) {
+                CompiledTemplate inner = compile(arguments.get(1), hoverDepth + 1, nextSiteIndex);
+                Component innerPlain = inner.plainComponent();
+                Style staticStyle = innerPlain != null ? Style.style(HoverEvent.showText(innerPlain)) : null;
                 return new HoverTag(inner, staticStyle);
             }
 
@@ -344,7 +357,7 @@ final class TemplateCompiler {
         return tag == null ? InvalidTag.INSTANCE : tag;
     }
 
-    private static @Nullable TextColor compileColor(@NonNull String name, @NonNull List<String> arguments) {
+    private @Nullable TextColor compileColor(@NonNull String name, @NonNull List<String> arguments) {
         if (name.equals("color") || name.equals("colour") || name.equals("c")) {
             if (arguments.isEmpty()) return null;
             return parseColor(arguments.getFirst().toLowerCase(Locale.ROOT));
@@ -370,7 +383,7 @@ final class TemplateCompiler {
         return Style.style(decoration.withState(enabled));
     }
 
-    private static @Nullable GradientTag compileGradient(@NonNull List<String> arguments) {
+    private @Nullable GradientTag compileGradient(@NonNull List<String> arguments) {
         if (arguments.isEmpty()) {
             return new GradientTag(PrideColors.DEFAULT_GRADIENT, 0.0);
         }
@@ -451,7 +464,7 @@ final class TemplateCompiler {
         return colors == null ? null : normalizeGradient(colors, phase);
     }
 
-    private static @Nullable TextColor compileTransition(@NonNull List<String> arguments) {
+    private @Nullable TextColor compileTransition(@NonNull List<String> arguments) {
         if (arguments.isEmpty()) {
             return transitionColor(PrideColors.DEFAULT_GRADIENT, 0.0f);
         }
@@ -537,7 +550,7 @@ final class TemplateCompiler {
         }
     }
 
-    private static @Nullable Style compileShadow(@NonNull String name, @NonNull List<String> arguments) {
+    private @Nullable Style compileShadow(@NonNull String name, @NonNull List<String> arguments) {
         if (name.equals("!shadow")) return arguments.isEmpty() ? SHADOW_NONE : null;
         if (arguments.isEmpty()) return null;
 
@@ -598,11 +611,14 @@ final class TemplateCompiler {
         return reversed;
     }
 
-    static @Nullable TextColor parseColor(@NonNull String value) {
+    @Nullable TextColor parseColor(@NonNull String value) {
         if (value.isEmpty()) return null;
 
-        TextColor cached = COLOR_CACHE.get(value);
-        if (cached != null) return cached;
+        ConcurrentHashMap<String, TextColor> cache = this.colorCache;
+        if (cache != null) {
+            TextColor cached = cache.get(value);
+            if (cached != null) return cached;
+        }
 
         TextColor color;
         if (value.startsWith("#")) {
@@ -613,12 +629,12 @@ final class TemplateCompiler {
             if (color == null && value.equals("grey")) color = NamedTextColor.GRAY;
         }
 
-        if (color != null) {
-            if (COLOR_CACHE.size() >= MAX_COLOR_CACHE_SIZE) {
-                COLOR_CACHE.clear();
+        if (color != null && cache != null) {
+            if (cache.size() >= maxColorCacheSize) {
+                cache.clear();
             }
 
-            COLOR_CACHE.put(value, color);
+            cache.put(value, color);
         }
 
         return color;

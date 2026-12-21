@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.IntSupplier;
 
 /**
  * Lock-free, strictly anonymized {@link LongAdder}-backed telemetry collector attached
@@ -30,13 +31,18 @@ import java.util.concurrent.atomic.LongAdder;
  */
 final class JitMetricsCollector {
 
-    private static final int MAX_TRACKED_SHAPES = 16;
-    private static final int MAX_ERROR_TYPES = 8;
     private static final String OTHER_BUCKET = "(other)";
 
     private static final String[] COMPILE_TIME_LABELS = {"<1", "1-5", "5-20", "20-100", ">100"};
     private static final String[] BYTECODE_SIZE_LABELS = {"<2K", "2-6K", "6-12K", "12-24K", ">24K"};
     private static final String[] OPS_COUNT_LABELS = {"1-8", "9-20", "21-50", "51-128", "129-256", ">256"};
+    private static final Map<String, Long> EMPTY_COMPILE_TIME_BUCKETS = emptyLabeledMap(COMPILE_TIME_LABELS);
+    private static final Map<String, Long> EMPTY_BYTECODE_SIZE_BUCKETS = emptyLabeledMap(BYTECODE_SIZE_LABELS);
+    private static final Map<String, Long> EMPTY_OPS_COUNT_BUCKETS = emptyLabeledMap(OPS_COUNT_LABELS);
+    private static final RenderStats EMPTY_RENDER_STATS = new RenderStats(0, 0, 0, 0, 0, 0, 0, 0, 0);
+    private static final CacheStats EMPTY_CACHE_STATS = new CacheStats(0, 0);
+    private static final DeoptStats EMPTY_DEOPT_STATS = new DeoptStats(Map.of(), Map.of(), 0, 0, 0);
+    private static final FeatureStats EMPTY_FEATURE_STATS = new FeatureStats(0, 0, 0, 0, 0, 0, 0);
     private static final String[] SITE_KIND_NAMES = {
             "NONE",
             "STANDARD",
@@ -57,6 +63,8 @@ final class JitMetricsCollector {
     private static final FallbackCause[] FALLBACK_CAUSES = FallbackCause.values();
 
     private final boolean emptyDefaultTagsEngine;
+    private final @NonNull FlectoneMiniMessageProperties properties;
+    private final @NonNull IntSupplier activeClassesSupplier;
     private final AtomicLong lastDrainAtMs = new AtomicLong(System.currentTimeMillis());
 
     // ---- Hot-path render counters ----
@@ -103,8 +111,12 @@ final class JitMetricsCollector {
     private final ConcurrentHashMap<String, LongAdder> deoptShapes = new ConcurrentHashMap<>(16);
     private final ConcurrentHashMap<String, LongAdder> fallbackShapes = new ConcurrentHashMap<>(16);
 
-    JitMetricsCollector(boolean emptyDefaultTagsEngine) {
+    JitMetricsCollector(boolean emptyDefaultTagsEngine,
+                        @NonNull FlectoneMiniMessageProperties properties,
+                        @NonNull IntSupplier activeClassesSupplier) {
         this.emptyDefaultTagsEngine = emptyDefaultTagsEngine;
+        this.properties = properties;
+        this.activeClassesSupplier = activeClassesSupplier;
     }
 
     private static LongAdder @NonNull [] newAdderArray(int length) {
@@ -205,27 +217,28 @@ final class JitMetricsCollector {
             bytecodeSizeBuckets[bytecodeSizeBucket(bytecodeBytes)].increment();
         }
         if (profile != null && reason == JitRejectReason.TOO_MANY_OPS) {
-            opsCountBuckets[opsCountBucket(profile.totalOpCount)].increment();
+            opsCountBuckets[opsCountBucket(profile.totalOpCount())].increment();
         }
-        recordBoundedShape(deoptShapes, TemplateShape.describe(template, profile), MAX_TRACKED_SHAPES);
+        recordBoundedShape(deoptShapes, TemplateShape.describe(template, profile),
+                properties.metricsMaxTrackedShapes());
     }
 
     void recordJaninoError(@NonNull Throwable error,
                            @NonNull CompiledTemplate template,
                            @Nullable TemplateProfile profile) {
         rejects[JitRejectReason.JANINO_ERROR.ordinal()].increment();
-        recordBoundedShape(janinoErrors, error.getClass().getSimpleName(), MAX_ERROR_TYPES);
-        recordBoundedShape(deoptShapes, TemplateShape.describe(template, profile), MAX_TRACKED_SHAPES);
+        recordBoundedShape(janinoErrors, error.getClass().getSimpleName(), properties.metricsMaxErrorTypes());
+        recordBoundedShape(deoptShapes, TemplateShape.describe(template, profile), properties.metricsMaxTrackedShapes());
     }
 
     void recordProfileFeatures(@NonNull CompiledTemplate template, @NonNull TemplateProfile profile) {
         boolean bedrockShadowed = false;
-        for (TagSiteProfile site : profile.sites) {
+        for (TagSiteProfile site : profile.sites()) {
             byte kind = site.snapshot().kind();
             if (kind > 0 && kind < siteKinds.length) {
                 siteKinds[kind].increment();
             }
-            if (site.standardTagWasShadowed) {
+            if (site.standardTagWasShadowed()) {
                 bedrockShadowed = true;
             }
         }
@@ -234,7 +247,7 @@ final class JitMetricsCollector {
         }
 
         boolean[] flags = new boolean[2]; // [0]=unquotedNested, [1]=strayCustomClose
-        scanTemplateFeatures(template.ops, flags);
+        scanTemplateFeatures(template.ops(), flags);
         if (flags[0]) unquotedNestedArgsTemplates.increment();
         if (flags[1]) strayCustomCloseTemplates.increment();
     }
@@ -257,17 +270,55 @@ final class JitMetricsCollector {
         if (tier1Bailout) {
             tier1Bailouts.increment();
         }
-        recordBoundedShape(deoptShapes, TemplateShape.describe(template, profile), MAX_TRACKED_SHAPES);
+        recordBoundedShape(deoptShapes, TemplateShape.describe(template, profile),
+                properties.metricsMaxTrackedShapes());
     }
 
     void recordFallback(@NonNull FallbackCause cause,
                         @NonNull CompiledTemplate template,
                         @Nullable TemplateProfile profile) {
         fallbacks[cause.ordinal()].increment();
-        recordBoundedShape(fallbackShapes, TemplateShape.describe(template, profile), MAX_TRACKED_SHAPES);
+        recordBoundedShape(fallbackShapes, TemplateShape.describe(template, profile),
+                properties.metricsMaxTrackedShapes());
     }
 
     // ---- Lock-free Snapshot & Drain ----
+
+    static @NonNull JitMetricsSnapshot emptySnapshot(boolean emptyDefaultTagsEngine, int activeClasses) {
+        CompileStats compileStats = new CompileStats(
+                activeClasses,
+                activeClasses,
+                0, 0, 0, 0,
+                Map.of(),
+                Map.of(),
+                0, 0,
+                EMPTY_COMPILE_TIME_BUCKETS,
+                EMPTY_BYTECODE_SIZE_BUCKETS,
+                EMPTY_OPS_COUNT_BUCKETS
+        );
+        return new JitMetricsSnapshot(
+                JitMetricsSnapshot.CURRENT_SCHEMA_VERSION,
+                0L,
+                emptyDefaultTagsEngine,
+                EMPTY_RENDER_STATS,
+                EMPTY_CACHE_STATS,
+                compileStats,
+                EMPTY_DEOPT_STATS,
+                Map.of(),
+                Map.of(),
+                EMPTY_FEATURE_STATS,
+                Map.of(),
+                Map.of()
+        );
+    }
+
+    private static @NonNull Map<String, Long> emptyLabeledMap(String @NonNull [] labels) {
+        Map<String, Long> map = new LinkedHashMap<>(labels.length + 2);
+        for (String label : labels) {
+            map.put(label, 0L);
+        }
+        return Collections.unmodifiableMap(map);
+    }
 
     @NonNull JitMetricsSnapshot snapshot() {
         return buildSnapshot(false);
@@ -299,7 +350,7 @@ final class JitMetricsCollector {
                 read(legacyCacheClears, drain)
         );
 
-        int activeClasses = TemplateJitCompiler.activeJitClassCount();
+        int activeClasses = activeClassesSupplier.getAsInt();
         int peak = drain
                 ? Math.max(activeClasses, peakClasses.getAndSet(activeClasses))
                 : Math.max(activeClasses, peakClasses.get());
@@ -315,7 +366,7 @@ final class JitMetricsCollector {
                 read(tier1Compiled, drain),
                 read(fallbackDirectPromoted, drain),
                 readEnumMap(REJECT_REASONS, rejects, drain),
-                readTopKMap(janinoErrors, MAX_ERROR_TYPES, drain),
+                readTopKMap(janinoErrors, properties.metricsMaxErrorTypes(), drain),
                 read(totalCompileTimeMs, drain),
                 maxCompileMs,
                 readLabeledMap(COMPILE_TIME_LABELS, compileTimeBuckets, drain),
@@ -372,8 +423,8 @@ final class JitMetricsCollector {
                 fallbackMap,
                 Collections.unmodifiableMap(siteMap),
                 featureStats,
-                readTopKMap(deoptShapes, MAX_TRACKED_SHAPES, drain),
-                readTopKMap(fallbackShapes, MAX_TRACKED_SHAPES, drain)
+                readTopKMap(deoptShapes, properties.metricsMaxTrackedShapes(), drain),
+                readTopKMap(fallbackShapes, properties.metricsMaxTrackedShapes(), drain)
         );
     }
 
@@ -407,6 +458,7 @@ final class JitMetricsCollector {
     private static void recordBoundedShape(@NonNull ConcurrentHashMap<String, LongAdder> map,
                                            @NonNull String key,
                                            int maxEntries) {
+        if (maxEntries <= 0) return;
         LongAdder existing = map.get(key);
         if (existing != null) {
             existing.increment();
@@ -487,7 +539,7 @@ final class JitMetricsCollector {
                     flags[0] = true;
                 }
                 if (open.compiled instanceof HoverTag hover && hover.staticStyle() == null) {
-                    scanTemplateFeatures(hover.template().ops, flags);
+                    scanTemplateFeatures(hover.template().ops(), flags);
                 }
             } else if (op instanceof CloseTagOp close && close.standardTag() == null) {
                 flags[1] = true;

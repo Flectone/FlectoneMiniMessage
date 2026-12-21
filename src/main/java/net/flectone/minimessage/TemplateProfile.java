@@ -18,6 +18,11 @@ import org.jspecify.annotations.Nullable;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Function;
 
 /**
@@ -35,50 +40,54 @@ final class TemplateProfile {
     static final int POISON_STATIC_CLICK_ARG = 1 << 6;
     static final int POISON_FALLBACK_DIRECT = 1 << 7;
 
-    static final int MAX_RECOMPILES = 3;
     private static final String[] EMPTY_STRINGS = new String[0];
     private static final StandardTag[] EMPTY_STD_TAGS = new StandardTag[0];
+    private static final Object MULTIPLE_RUN_CLICK_HANDLERS = new Object();
 
-    final @NonNull CompiledTemplate template;
-    final int requiredStandardMask;
-    final String @NonNull [] requiredStandardNames;
-    final StandardTag @NonNull [] requiredStandardTags;
-    final boolean staticallyStandardOnly;
-    final boolean hasRunCommandClick;
-    final boolean hasColorizerTag;
-    final boolean hasStrayCloseSensitiveTags;
-    final int totalOpCount;
-    final TagSiteProfile @NonNull [] sites;
+    private record ProfileState(
+            @NonNull JitTier tier,
+            boolean compileInFlight,
+            int recompileCount,
+            int poisonMask,
+            @Nullable JitRunner activeRunner,
+            @Nullable JitRunner conservativeRunner
+    ) {
+        static final ProfileState INITIAL =
+                new ProfileState(JitTier.INTERPRETER, false, 0, 0, null, null);
+    }
 
-    int invocations;
-    int fastExecutions;
-    int fastSinceLastTrap;
-    int fallbackHits;
-    int trapCount;
-    int recompileCount;
-    volatile int poisonMask;
-    volatile @NonNull JitTier tier = JitTier.INTERPRETER;
-    volatile boolean compileInFlight;
-    volatile boolean sawPreserveOpenColorTags;
-    volatile @Nullable Function<String, ClickEvent<?>> observedRunClickHandler;
-    volatile boolean multipleRunClickHandlers;
-    volatile @Nullable JitRunner conservativeRunner;
-    volatile boolean featuresRecorded;
+    private final @NonNull CompiledTemplate template;
+    private final int requiredStandardMask;
+    private final String @NonNull [] requiredStandardNames;
+    private final StandardTag @NonNull [] requiredStandardTags;
+    private final boolean staticallyStandardOnly;
+    private final boolean hasRunCommandClick;
+    private final boolean hasColorizerTag;
+    private final boolean hasStrayCloseSensitiveTags;
+    private final int totalOpCount;
+    private final TagSiteProfile @NonNull [] sites;
 
-    volatile @Nullable FlectoneMiniMessage fallbackEngine;
-    volatile int fallbackFastMask;
-    volatile @Nullable Throwable lastCompileError;
-    volatile @Nullable String lastRejectReason;
-
-    private final int[] reasonTraps = new int[TrapReason.values().length];
-    private final int[] burstTraps = new int[TrapReason.values().length];
+    // Lock-free profiling, lifecycle, trap, and diagnostic state
+    private final AtomicInteger invocations = new AtomicInteger();
+    private final AtomicInteger fallbackHits = new AtomicInteger();
+    private final AtomicReference<ProfileState> state = new AtomicReference<>(ProfileState.INITIAL);
+    private final AtomicBoolean sawPreserveOpenColorTags = new AtomicBoolean(false);
+    private final AtomicReference<@Nullable Object> runClickHandler = new AtomicReference<>();
+    private final AtomicBoolean featuresRecorded = new AtomicBoolean(false);
+    private final LongAdder fastExecutions = new LongAdder();
+    private final LongAdder fastSinceLastTrap = new LongAdder();
+    private final AtomicInteger trapCount = new AtomicInteger();
+    private final AtomicIntegerArray reasonTraps = new AtomicIntegerArray(TrapReason.values().length);
+    private final AtomicIntegerArray burstTraps = new AtomicIntegerArray(TrapReason.values().length);
+    private volatile @Nullable Throwable lastCompileError;
+    private volatile @Nullable String lastRejectReason;
 
     TemplateProfile(@NonNull CompiledTemplate template) {
         this.template = template;
         int[] counters = new int[3]; // [0]=siteCount, [1]=opCount, [2]=mask
         boolean[] flags = new boolean[]{true, false, false, false}; // [0]=staticOnly, [1]=hasRunCmd, [2]=hasColorizer, [3]=hasStrayClose
         Map<String, StandardTag> stdEntries = new LinkedHashMap<>(4);
-        indexOps(template.ops, counters, flags, stdEntries);
+        indexOps(template.ops(), counters, flags, stdEntries);
 
         int siteCount = counters[0];
         this.totalOpCount = counters[1];
@@ -115,7 +124,7 @@ final class TemplateProfile {
         counters[1] += ops.size();
         for (TemplateOp op : ops) {
             if (op instanceof OpenTagOp open) {
-                open.siteIndex = counters[0]++;
+                counters[0]++;
                 if (open.standardTag != null) {
                     counters[2] |= StandardTagIndex.bit(open.standardTag);
                     stdEntries.putIfAbsent(open.name, open.standardTag);
@@ -133,7 +142,7 @@ final class TemplateProfile {
                     flags[2] = true;
                 } else if (open.compiled instanceof HoverTag hover) {
                     if (hover.staticStyle() == null) {
-                        indexOps(hover.template().ops, counters, flags, stdEntries);
+                        indexOps(hover.template().ops(), counters, flags, stdEntries);
                     }
                 }
             } else if (op instanceof CloseTagOp close) {
@@ -151,27 +160,140 @@ final class TemplateProfile {
         }
     }
 
+    int requiredStandardMask() { return requiredStandardMask; }
+    String @NonNull [] requiredStandardNames() { return requiredStandardNames; }
+    StandardTag @NonNull [] requiredStandardTags() { return requiredStandardTags; }
+    boolean staticallyStandardOnly() { return staticallyStandardOnly; }
+    boolean hasRunCommandClick() { return hasRunCommandClick; }
+    boolean hasColorizerTag() { return hasColorizerTag; }
+    boolean hasStrayCloseSensitiveTags() { return hasStrayCloseSensitiveTags; }
+    int totalOpCount() { return totalOpCount; }
+    TagSiteProfile @NonNull [] sites() { return sites; }
+    @NonNull JitTier tier() { return state.get().tier(); }
+    int trapCount() { return trapCount.get(); }
+    int recompileCount() { return state.get().recompileCount(); }
+    int poisonMask() { return state.get().poisonMask(); }
+    boolean isCompileInFlight() { return state.get().compileInFlight(); }
+    boolean sawPreserveOpenColorTags() { return sawPreserveOpenColorTags.get(); }
+
+    @SuppressWarnings("unchecked")
+    @Nullable Function<String, ClickEvent<?>> observedRunClickHandler() {
+        Object h = runClickHandler.get();
+        return h == null || h == MULTIPLE_RUN_CLICK_HANDLERS ? null : (Function<String, ClickEvent<?>>) h;
+    }
+
+    boolean multipleRunClickHandlers() { return runClickHandler.get() == MULTIPLE_RUN_CLICK_HANDLERS; }
+    @Nullable Throwable lastCompileError() { return lastCompileError; }
+    @Nullable String lastRejectReason() { return lastRejectReason; }
+
+    void setLastCompileError(@Nullable Throwable error) { lastCompileError = error; }
+    void setLastRejectReason(@Nullable String reason) { lastRejectReason = reason; }
+
+    void setCompileInFlight(boolean value) {
+        while (true) {
+            ProfileState cur = state.get();
+            if (cur.compileInFlight() == value) {
+                return;
+            }
+            ProfileState next = new ProfileState(
+                    cur.tier(), value, cur.recompileCount(), cur.poisonMask(),
+                    cur.activeRunner(), cur.conservativeRunner());
+            if (state.compareAndSet(cur, next)) {
+                return;
+            }
+        }
+    }
+
+    boolean tryClaimFeaturesRecorded() {
+        return featuresRecorded.compareAndSet(false, true);
+    }
+
+    int incrementInvocations() {
+        return invocations.incrementAndGet();
+    }
+
+    int incrementFallbackHits() {
+        return fallbackHits.incrementAndGet();
+    }
+
+    void recordFastExecution() {
+        fastExecutions.increment();
+        fastSinceLastTrap.increment();
+    }
+
     @Nullable TagSiteProfile site(int siteIndex) {
         return siteIndex >= 0 && siteIndex < sites.length ? sites[siteIndex] : null;
     }
 
     void recordOptions(@NonNull RenderOptions options) {
         if (options.preserveOpenColorTags()) {
-            sawPreserveOpenColorTags = true;
+            sawPreserveOpenColorTags.set(true);
         }
-        Function<String, ClickEvent<?>> handler = options.runCommandClickHandler();
-        if (handler != null) {
-            Function<String, ClickEvent<?>> prev = observedRunClickHandler;
-            if (prev == null) {
-                observedRunClickHandler = handler;
-            } else if (prev != handler) {
-                multipleRunClickHandlers = true;
+        if (hasRunCommandClick) {
+            Function<String, ClickEvent<?>> handler = options.runCommandClickHandler();
+            if (handler != null) {
+                recordRunClickHandler(handler);
             }
         }
     }
 
+    private void recordRunClickHandler(@NonNull Function<String, ClickEvent<?>> handler) {
+        Object cur = runClickHandler.get();
+        if (cur == handler || cur == MULTIPLE_RUN_CLICK_HANDLERS) {
+            return;
+        }
+        if (cur == null && runClickHandler.compareAndSet(null, handler)) {
+            return;
+        }
+        cur = runClickHandler.get();
+        if (cur != handler && cur != MULTIPLE_RUN_CLICK_HANDLERS) {
+            runClickHandler.set(MULTIPLE_RUN_CLICK_HANDLERS);
+        }
+    }
+
     boolean isPoisoned(int bit) {
-        return (poisonMask & bit) != 0;
+        return (state.get().poisonMask() & bit) != 0;
+    }
+
+    private void syncJitRunner() {
+        while (true) {
+            ProfileState latest = state.get();
+            template.setJitRunner(latest.activeRunner());
+            if (state.get() == latest) {
+                return;
+            }
+        }
+    }
+
+    private boolean trySetPoisonBit(int bit) {
+        while (true) {
+            ProfileState cur = state.get();
+            if ((cur.poisonMask() & bit) != 0) {
+                return false;
+            }
+            ProfileState next = new ProfileState(
+                    cur.tier(), cur.compileInFlight(), cur.recompileCount(), cur.poisonMask() | bit,
+                    cur.activeRunner(), cur.conservativeRunner());
+            if (state.compareAndSet(cur, next)) {
+                return true;
+            }
+        }
+    }
+
+    private boolean tryDeoptTier1ToPermanent() {
+        while (true) {
+            ProfileState cur = state.get();
+            if (cur.tier() != JitTier.TIER1_CONSERVATIVE) {
+                return false;
+            }
+            ProfileState next = new ProfileState(
+                    JitTier.DEOPT_PERMANENT, cur.compileInFlight(), cur.recompileCount(), cur.poisonMask(),
+                    null, cur.conservativeRunner());
+            if (state.compareAndSet(cur, next)) {
+                syncJitRunner();
+                return true;
+            }
+        }
     }
 
     /**
@@ -179,113 +301,174 @@ final class TemplateProfile {
      * (either via burst or sustained trap rate >= 5% for ratio-gated guards) and the template
      * should be deoptimized / recompiled to a more conservative tier.
      */
-    synchronized boolean recordTrap(@NonNull TrapReason reason, @NonNull JitMetricsCollector metrics) {
-        trapCount++;
+    boolean recordTrap(@NonNull TrapReason reason, @NonNull FlectoneMiniMessage engine) {
+        trapCount.incrementAndGet();
         int ord = reason.ordinal();
-        int count = ++reasonTraps[ord];
-        int sinceLast = this.fastSinceLastTrap;
-        this.fastSinceLastTrap = 0;
+        int count = reasonTraps.incrementAndGet(ord);
+        long sinceLast = fastSinceLastTrap.sumThenReset();
+        long totalFast = fastExecutions.sum();
+        boolean collectMetrics = engine.metricsEnabled();
 
-        if ((poisonMask & reason.poisonBit) != 0) {
-            metrics.recordTrap(reason, false);
-            if (tier == JitTier.TIER1_CONSERVATIVE
-                    && count >= 8
-                    && (long) count * 10L >= (long) fastExecutions) {
-                tier = JitTier.DEOPT_PERMANENT;
-                template.jitRunner = null;
-                metrics.recordDeoptToPermanent(template, this, true);
+        if (isPoisoned(reason.poisonBit)) {
+            if (collectMetrics) {
+                engine.metrics().recordTrap(reason, false);
+            }
+            if (count >= 8
+                    && (long) count * 10L >= totalFast
+                    && tryDeoptTier1ToPermanent()) {
+                if (collectMetrics) {
+                    engine.metrics().recordDeoptToPermanent(template, this, true);
+                }
             }
             return false;
         }
 
         if (!reason.ratioGated) {
-            if (count >= reason.poisonThreshold) {
-                poisonMask |= reason.poisonBit;
-                metrics.recordTrap(reason, true);
+            if (count >= reason.poisonThreshold && trySetPoisonBit(reason.poisonBit)) {
+                if (collectMetrics) {
+                    engine.metrics().recordTrap(reason, true);
+                }
                 return true;
             }
-            metrics.recordTrap(reason, false);
+            if (collectMetrics) {
+                engine.metrics().recordTrap(reason, false);
+            }
             return false;
         }
 
-        if (sinceLast < 5) {
-            burstTraps[ord]++;
+        int burst;
+        if (sinceLast < 5L) {
+            burst = burstTraps.incrementAndGet(ord);
         } else {
-            burstTraps[ord] = 1;
+            burstTraps.set(ord, 1);
+            burst = 1;
         }
 
-        boolean isBurst = burstTraps[ord] >= reason.poisonThreshold;
-        boolean isHighRate = count >= reason.poisonThreshold && (long) count * 20L >= (long) fastExecutions;
-        if (isBurst || isHighRate) {
-            poisonMask |= reason.poisonBit;
-            metrics.recordTrap(reason, true);
+        boolean isBurst = burst >= reason.poisonThreshold;
+        boolean isHighRate = count >= reason.poisonThreshold && (long) count * 20L >= totalFast;
+        if ((isBurst || isHighRate) && trySetPoisonBit(reason.poisonBit)) {
+            if (collectMetrics) {
+                engine.metrics().recordTrap(reason, true);
+            }
             return true;
         }
-        metrics.recordTrap(reason, false);
+        if (collectMetrics) {
+            engine.metrics().recordTrap(reason, false);
+        }
         return false;
     }
 
-    synchronized boolean tryClaimRecompile() {
-        if (compileInFlight || tier == JitTier.DEOPT_PERMANENT) {
-            return false;
+    boolean tryClaimRecompile(int maxRecompiles) {
+        while (true) {
+            ProfileState cur = state.get();
+            if (cur.compileInFlight() || cur.tier() == JitTier.DEOPT_PERMANENT) {
+                return false;
+            }
+            if (cur.recompileCount() >= maxRecompiles) {
+                ProfileState next = new ProfileState(
+                        JitTier.DEOPT_PERMANENT, false, cur.recompileCount(), cur.poisonMask(),
+                        null, cur.conservativeRunner());
+                if (state.compareAndSet(cur, next)) {
+                    syncJitRunner();
+                    return false;
+                }
+                continue;
+            }
+            ProfileState next = new ProfileState(
+                    cur.tier(), true, cur.recompileCount(), cur.poisonMask(),
+                    cur.activeRunner(), cur.conservativeRunner());
+            if (state.compareAndSet(cur, next)) {
+                return true;
+            }
         }
-        if (recompileCount >= MAX_RECOMPILES) {
-            tier = JitTier.DEOPT_PERMANENT;
-            template.jitRunner = null;
-            return false;
-        }
-        compileInFlight = true;
-        return true;
     }
 
-    synchronized void finishCompile(@Nullable JitRunner runner, @NonNull JitTier newTier) {
-        compileInFlight = false;
-        if (runner == null) {
-            tier = JitTier.DEOPT_PERMANENT;
-            template.jitRunner = null;
-            return;
+    void finishCompile(@Nullable JitRunner runner, @NonNull JitTier newTier) {
+        while (true) {
+            ProfileState cur = state.get();
+            ProfileState next;
+            if (runner == null) {
+                next = new ProfileState(
+                        JitTier.DEOPT_PERMANENT, false, cur.recompileCount(), cur.poisonMask(),
+                        null, cur.conservativeRunner());
+            } else {
+                JitRunner conservative = newTier == JitTier.TIER1_CONSERVATIVE ? runner : cur.conservativeRunner();
+                next = new ProfileState(
+                        newTier, false, cur.recompileCount() + 1, cur.poisonMask(),
+                        runner, conservative);
+            }
+            if (state.compareAndSet(cur, next)) {
+                if (runner != null) {
+                    fastExecutions.reset();
+                    fastSinceLastTrap.reset();
+                }
+                syncJitRunner();
+                return;
+            }
         }
-        recompileCount++;
-        tier = newTier;
-        fastExecutions = 0;
-        fastSinceLastTrap = 0;
-        if (newTier == JitTier.TIER1_CONSERVATIVE) {
-            conservativeRunner = runner;
-        }
-        template.jitRunner = runner;
     }
 
-    synchronized boolean installFallbackDirect(@NonNull FlectoneMiniMessage engine,
-                                               int fastMask,
-                                               @NonNull JitRunner runner) {
-        if (template.jitRunner != null || isPoisoned(POISON_FALLBACK_DIRECT)) {
-            return false;
+    boolean installFallbackDirect(@NonNull JitRunner runner) {
+        while (true) {
+            ProfileState cur = state.get();
+            if (cur.activeRunner() != null || (cur.poisonMask() & POISON_FALLBACK_DIRECT) != 0) {
+                return false;
+            }
+            ProfileState next = new ProfileState(
+                    JitTier.FALLBACK_DIRECT, cur.compileInFlight(), cur.recompileCount(), cur.poisonMask(),
+                    runner, cur.conservativeRunner());
+            if (state.compareAndSet(cur, next)) {
+                syncJitRunner();
+                return true;
+            }
         }
-        this.fallbackEngine = engine;
-        this.fallbackFastMask = fastMask;
-        this.tier = JitTier.FALLBACK_DIRECT;
-        template.jitRunner = runner;
-        return true;
     }
 
-    synchronized void deoptimizeToConservative(@NonNull FlectoneMiniMessage engine) {
-        JitRunner conservative = conservativeRunner;
-        if (conservative != null && tier == JitTier.TIER2_SPECULATIVE) {
-            tier = JitTier.TIER1_CONSERVATIVE;
-            fastExecutions = 0;
-            fastSinceLastTrap = 0;
-            template.jitRunner = conservative;
-            engine.metrics.recordDeoptTier2ToTier1();
-            return;
+    void deoptimizeToConservative(@NonNull FlectoneMiniMessage engine) {
+        int maxRecompiles = engine.properties().jitMaxRecompiles();
+        while (true) {
+            ProfileState cur = state.get();
+            if (cur.tier() == JitTier.DEOPT_PERMANENT) {
+                return;
+            }
+            JitRunner conservative = cur.conservativeRunner();
+            if (conservative != null && cur.tier() == JitTier.TIER2_SPECULATIVE) {
+                ProfileState next = new ProfileState(
+                        JitTier.TIER1_CONSERVATIVE, cur.compileInFlight(), cur.recompileCount(), cur.poisonMask(),
+                        conservative, conservative);
+                if (state.compareAndSet(cur, next)) {
+                    fastExecutions.reset();
+                    fastSinceLastTrap.reset();
+                    syncJitRunner();
+                    if (engine.metricsEnabled()) {
+                        engine.metrics().recordDeoptTier2ToTier1();
+                    }
+                    return;
+                }
+                continue;
+            }
+            if (cur.recompileCount() >= maxRecompiles) {
+                ProfileState next = new ProfileState(
+                        JitTier.DEOPT_PERMANENT, cur.compileInFlight(), cur.recompileCount(), cur.poisonMask(),
+                        null, cur.conservativeRunner());
+                if (state.compareAndSet(cur, next)) {
+                    syncJitRunner();
+                    if (engine.metricsEnabled()) {
+                        engine.metrics().recordDeoptToPermanent(template, this, false);
+                    }
+                    return;
+                }
+                continue;
+            }
+            ProfileState next = new ProfileState(
+                    JitTier.INTERPRETER, cur.compileInFlight(), cur.recompileCount(), cur.poisonMask(),
+                    null, cur.conservativeRunner());
+            if (state.compareAndSet(cur, next)) {
+                syncJitRunner();
+                engine.enqueueJitCompile(template, this, false);
+                return;
+            }
         }
-        template.jitRunner = null;
-        if (recompileCount >= MAX_RECOMPILES) {
-            tier = JitTier.DEOPT_PERMANENT;
-            engine.metrics.recordDeoptToPermanent(template, this, false);
-            return;
-        }
-        tier = JitTier.INTERPRETER;
-        TemplateJitCompiler.enqueueCompile(engine, template, this, false);
     }
 
     static final class TagSiteProfile {
@@ -319,152 +502,136 @@ final class TemplateProfile {
             static final SiteState POLY = new SiteState(KIND_POLY, null, null, null);
         }
 
-        private volatile @NonNull SiteState state = SiteState.NONE;
-        volatile boolean clickArgHadPreProcess;
-        volatile boolean standardTagWasShadowed;
+        private final AtomicReference<SiteState> state = new AtomicReference<>(SiteState.NONE);
+        private final AtomicBoolean clickArgHadPreProcess = new AtomicBoolean(false);
+        private final AtomicBoolean standardTagWasShadowed = new AtomicBoolean(false);
 
         @NonNull SiteState snapshot() {
-            return state;
+            return state.get();
+        }
+
+        boolean clickArgHadPreProcess() {
+            return clickArgHadPreProcess.get();
+        }
+
+        boolean standardTagWasShadowed() {
+            return standardTagWasShadowed.get();
         }
 
         void recordStandard() {
-            SiteState cur = this.state;
+            SiteState cur = state.get();
             if (cur.kind == KIND_STANDARD || cur.kind == KIND_POLY) return;
-            synchronized (this) {
-                cur = this.state;
-                if (cur.kind == KIND_NONE) {
-                    this.state = SiteState.STANDARD;
-                } else if (cur.kind != KIND_STANDARD) {
-                    this.state = SiteState.POLY;
-                }
-            }
+            state.updateAndGet(s -> s.kind == KIND_NONE ? SiteState.STANDARD : (s.kind == KIND_STANDARD ? s : SiteState.POLY));
         }
 
         void recordStandardShadowed() {
-            standardTagWasShadowed = true;
+            standardTagWasShadowed.set(true);
         }
 
         void recordInsertingLeaf() {
-            SiteState cur = this.state;
+            SiteState cur = state.get();
             if (cur.kind == KIND_INSERTING_LEAF || cur.kind == KIND_FLEX_LEAF || cur.kind == KIND_FLEX_CONTAINER || cur.kind == KIND_POLY) {
                 return;
             }
-            synchronized (this) {
-                this.state = switch (this.state.kind) {
-                    case KIND_NONE, KIND_INSERTING_LEAF -> SiteState.INSERTING_LEAF;
-                    case KIND_PREPROCESS_PLAIN, KIND_UNRESOLVED, KIND_FLEX_LEAF -> SiteState.FLEX_LEAF;
-                    case KIND_INSERTING_CONTAINER, KIND_FLEX_CONTAINER -> SiteState.FLEX_CONTAINER;
-                    default -> SiteState.POLY;
-                };
-            }
+            state.updateAndGet(s -> switch (s.kind) {
+                case KIND_NONE, KIND_INSERTING_LEAF -> SiteState.INSERTING_LEAF;
+                case KIND_PREPROCESS_PLAIN, KIND_UNRESOLVED, KIND_FLEX_LEAF -> SiteState.FLEX_LEAF;
+                case KIND_INSERTING_CONTAINER, KIND_FLEX_CONTAINER -> SiteState.FLEX_CONTAINER;
+                default -> SiteState.POLY;
+            });
         }
 
         void recordInsertingContainer() {
-            SiteState cur = this.state;
+            SiteState cur = state.get();
             if (cur.kind == KIND_INSERTING_CONTAINER || cur.kind == KIND_FLEX_CONTAINER || cur.kind == KIND_POLY) {
                 return;
             }
-            synchronized (this) {
-                this.state = switch (this.state.kind) {
-                    case KIND_NONE, KIND_INSERTING_CONTAINER -> SiteState.INSERTING_CONTAINER;
-                    case KIND_INSERTING_LEAF, KIND_UNRESOLVED, KIND_FLEX_LEAF, KIND_FLEX_CONTAINER -> SiteState.FLEX_CONTAINER;
-                    default -> SiteState.POLY;
-                };
-            }
+            state.updateAndGet(s -> switch (s.kind) {
+                case KIND_NONE, KIND_INSERTING_CONTAINER -> SiteState.INSERTING_CONTAINER;
+                case KIND_INSERTING_LEAF, KIND_UNRESOLVED, KIND_FLEX_LEAF, KIND_FLEX_CONTAINER -> SiteState.FLEX_CONTAINER;
+                default -> SiteState.POLY;
+            });
         }
 
         void recordPreProcessPlain() {
-            SiteState cur = this.state;
+            SiteState cur = state.get();
             if (cur.kind == KIND_PREPROCESS_PLAIN || cur.kind == KIND_FLEX_LEAF || cur.kind == KIND_POLY) {
                 return;
             }
-            synchronized (this) {
-                this.state = switch (this.state.kind) {
-                    case KIND_NONE, KIND_PREPROCESS_PLAIN -> SiteState.PREPROCESS_PLAIN;
-                    case KIND_INSERTING_LEAF, KIND_UNRESOLVED, KIND_FLEX_LEAF -> SiteState.FLEX_LEAF;
-                    default -> SiteState.POLY;
-                };
-            }
+            state.updateAndGet(s -> switch (s.kind) {
+                case KIND_NONE, KIND_PREPROCESS_PLAIN -> SiteState.PREPROCESS_PLAIN;
+                case KIND_INSERTING_LEAF, KIND_UNRESOLVED, KIND_FLEX_LEAF -> SiteState.FLEX_LEAF;
+                default -> SiteState.POLY;
+            });
         }
 
         void recordPreProcessStyle(@NonNull String value, @NonNull Style style) {
-            SiteState cur = this.state;
+            SiteState cur = state.get();
             if (cur.kind == KIND_PREPROCESS_VAR_FRAME || cur.kind == KIND_POLY) return;
             if (cur.kind == KIND_PREPROCESS_CONST_STYLE && value.equals(cur.expectedPreProcessValue)) return;
-            synchronized (this) {
-                cur = this.state;
-                if (cur.kind == KIND_NONE) {
-                    this.state = new SiteState(KIND_PREPROCESS_CONST_STYLE, value, style, null);
-                } else if (cur.kind == KIND_PREPROCESS_CONST_STYLE) {
-                    if (!value.equals(cur.expectedPreProcessValue)) {
-                        this.state = SiteState.PREPROCESS_VAR_FRAME;
-                    }
-                } else if (cur.kind == KIND_PREPROCESS_CONST_GRADIENT || cur.kind == KIND_PREPROCESS_VAR_FRAME) {
-                    this.state = SiteState.PREPROCESS_VAR_FRAME;
-                } else {
-                    this.state = SiteState.POLY;
+            state.updateAndGet(s -> {
+                if (s.kind == KIND_NONE) {
+                    return new SiteState(KIND_PREPROCESS_CONST_STYLE, value, style, null);
                 }
-            }
+                if (s.kind == KIND_PREPROCESS_CONST_STYLE) {
+                    return value.equals(s.expectedPreProcessValue) ? s : SiteState.PREPROCESS_VAR_FRAME;
+                }
+                if (s.kind == KIND_PREPROCESS_CONST_GRADIENT || s.kind == KIND_PREPROCESS_VAR_FRAME) {
+                    return SiteState.PREPROCESS_VAR_FRAME;
+                }
+                return SiteState.POLY;
+            });
         }
 
         void recordPreProcessGradient(@NonNull String value, @NonNull GradientTag gradient) {
-            SiteState cur = this.state;
+            SiteState cur = state.get();
             if (cur.kind == KIND_PREPROCESS_VAR_FRAME || cur.kind == KIND_POLY) return;
             if (cur.kind == KIND_PREPROCESS_CONST_GRADIENT && value.equals(cur.expectedPreProcessValue)) return;
-            synchronized (this) {
-                cur = this.state;
-                if (cur.kind == KIND_NONE) {
-                    this.state = new SiteState(KIND_PREPROCESS_CONST_GRADIENT, value, null, gradient);
-                } else if (cur.kind == KIND_PREPROCESS_CONST_GRADIENT) {
-                    if (!value.equals(cur.expectedPreProcessValue)) {
-                        this.state = SiteState.PREPROCESS_VAR_FRAME;
-                    }
-                } else if (cur.kind == KIND_PREPROCESS_CONST_STYLE || cur.kind == KIND_PREPROCESS_VAR_FRAME) {
-                    this.state = SiteState.PREPROCESS_VAR_FRAME;
-                } else {
-                    this.state = SiteState.POLY;
+            state.updateAndGet(s -> {
+                if (s.kind == KIND_NONE) {
+                    return new SiteState(KIND_PREPROCESS_CONST_GRADIENT, value, null, gradient);
                 }
-            }
+                if (s.kind == KIND_PREPROCESS_CONST_GRADIENT) {
+                    return value.equals(s.expectedPreProcessValue) ? s : SiteState.PREPROCESS_VAR_FRAME;
+                }
+                if (s.kind == KIND_PREPROCESS_CONST_STYLE || s.kind == KIND_PREPROCESS_VAR_FRAME) {
+                    return SiteState.PREPROCESS_VAR_FRAME;
+                }
+                return SiteState.POLY;
+            });
         }
 
         void recordPreProcessVarFrame() {
-            SiteState cur = this.state;
+            SiteState cur = state.get();
             if (cur.kind == KIND_PREPROCESS_VAR_FRAME || cur.kind == KIND_POLY) return;
-            synchronized (this) {
-                byte k = this.state.kind;
-                if (k == KIND_NONE
-                        || k == KIND_PREPROCESS_CONST_STYLE
-                        || k == KIND_PREPROCESS_CONST_GRADIENT
-                        || k == KIND_PREPROCESS_VAR_FRAME) {
-                    this.state = SiteState.PREPROCESS_VAR_FRAME;
-                } else {
-                    this.state = SiteState.POLY;
-                }
-            }
+            state.updateAndGet(s -> (s.kind == KIND_NONE
+                    || s.kind == KIND_PREPROCESS_CONST_STYLE
+                    || s.kind == KIND_PREPROCESS_CONST_GRADIENT
+                    || s.kind == KIND_PREPROCESS_VAR_FRAME)
+                    ? SiteState.PREPROCESS_VAR_FRAME
+                    : SiteState.POLY);
         }
 
         void recordUnresolved() {
-            SiteState cur = this.state;
+            SiteState cur = state.get();
             if (cur.kind == KIND_UNRESOLVED || cur.kind == KIND_FLEX_LEAF || cur.kind == KIND_FLEX_CONTAINER || cur.kind == KIND_POLY) {
                 return;
             }
-            synchronized (this) {
-                this.state = switch (this.state.kind) {
-                    case KIND_NONE, KIND_UNRESOLVED -> SiteState.UNRESOLVED;
-                    case KIND_INSERTING_LEAF, KIND_PREPROCESS_PLAIN, KIND_FLEX_LEAF -> SiteState.FLEX_LEAF;
-                    case KIND_INSERTING_CONTAINER, KIND_FLEX_CONTAINER -> SiteState.FLEX_CONTAINER;
-                    default -> SiteState.POLY;
-                };
-            }
+            state.updateAndGet(s -> switch (s.kind) {
+                case KIND_NONE, KIND_UNRESOLVED -> SiteState.UNRESOLVED;
+                case KIND_INSERTING_LEAF, KIND_PREPROCESS_PLAIN, KIND_FLEX_LEAF -> SiteState.FLEX_LEAF;
+                case KIND_INSERTING_CONTAINER, KIND_FLEX_CONTAINER -> SiteState.FLEX_CONTAINER;
+                default -> SiteState.POLY;
+            });
         }
 
         void recordPoly() {
-            if (this.state.kind == KIND_POLY) return;
-            this.state = SiteState.POLY;
+            if (state.get().kind == KIND_POLY) return;
+            state.set(SiteState.POLY);
         }
 
         void recordClickArgPreProcessed() {
-            clickArgHadPreProcess = true;
+            clickArgHadPreProcess.set(true);
         }
 
     }

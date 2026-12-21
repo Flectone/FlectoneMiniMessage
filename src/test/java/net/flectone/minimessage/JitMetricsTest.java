@@ -24,7 +24,7 @@ class JitMetricsTest {
         for (int i = 0; i < TemplateJitCompiler.COMPILE_THRESHOLD + 5; i++) {
             fmm.deserialize(ct, resolver, options);
         }
-        TemplateJitCompiler.awaitIdle(5000);
+        fmm.awaitJitIdle(5000);
         for (int i = 0; i < 5; i++) {
             fmm.deserialize(ct, resolver, options);
         }
@@ -61,7 +61,7 @@ class JitMetricsTest {
         for (int i = 0; i < 4; i++) {
             fmm.deserialize(chatCt, red, RenderOptions.DEFAULT);
         }
-        TemplateJitCompiler.awaitIdle(5000);
+        fmm.awaitJitIdle(5000);
         for (int i = 0; i < 6; i++) {
             fmm.deserialize(chatCt, red, RenderOptions.DEFAULT);
         }

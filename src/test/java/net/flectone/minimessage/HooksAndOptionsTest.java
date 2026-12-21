@@ -40,7 +40,7 @@ class HooksAndOptionsTest {
 
     @Test
     void runCommandClickHandlerTransformsStaticDynamicAndNestedHoverClicks() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
         RenderOptions opts = RenderOptions.builder()
                 .runCommandClickHandler(HooksAndOptionsTest::toCustomClick)
                 .build();
@@ -72,7 +72,7 @@ class HooksAndOptionsTest {
 
     @Test
     void removeMissingTagsOption() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
         Set<String> disabled = Set.of("afk", "stream", "player_head");
 
         RenderOptions removeOpts = RenderOptions.builder()
@@ -90,7 +90,7 @@ class HooksAndOptionsTest {
 
     @Test
     void ignoreStraySelfClosingTagsToggle() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
         TagResolver head = TagResolver.resolver("player_head", Tag.selfClosingInserting(Component.text("[H]")));
 
         Component strictStray = mm.deserialize("a<br></br>b<player_head></player_head>c", head, RenderOptions.DEFAULT);
@@ -103,7 +103,7 @@ class HooksAndOptionsTest {
 
     @Test
     void preserveOpenColorTagsRoundTrip() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
         RenderOptions preserveOpts = RenderOptions.builder().preserveOpenColorTags(true).build();
 
         String[] openTemplates = {
@@ -207,7 +207,7 @@ class HooksAndOptionsTest {
 
     @Test
     void plainTextCompiledTemplateReturnsCachedPlainComponent() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
         CompiledTemplate plain = mm.compile("Just a plain string without tags");
         assertTrue(plain.isPlain());
         assertTrue(plain.presentTags().isEmpty());
@@ -216,7 +216,7 @@ class HooksAndOptionsTest {
 
     @Test
     void defaultSerializeWorksWithStandardTags() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
         Component comp = Component.text("Hello", NamedTextColor.RED);
         assertEquals("<red>Hello", mm.serialize(comp));
     }

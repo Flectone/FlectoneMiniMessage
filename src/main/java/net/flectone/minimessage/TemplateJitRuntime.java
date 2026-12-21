@@ -86,7 +86,7 @@ final class TemplateJitRuntime {
             return true;
         }
 
-        if ((engine.defaultFastMask & requiredMask) == requiredMask
+        if ((engine.defaultFastMask() & requiredMask) == requiredMask
                 && (extraResolver == TagResolver.empty() || noShadow(extraResolver, requiredNames))) {
             return true;
         }
@@ -268,10 +268,9 @@ final class TemplateJitRuntime {
         }
 
         FlectoneMiniMessage.ResolverSlot slot = engine.resolverSlot();
-        TagResolver prevBase = slot.base;
-        TagResolver prevExtra = slot.extra;
-        slot.base = engine.defaultTags();
-        slot.extra = extraResolver;
+        TagResolver prevBase = slot.base();
+        TagResolver prevExtra = slot.extra();
+        slot.set(engine.defaultTags(), extraResolver);
         try {
             Tag tag = triggerOp.arguments.isEmpty()
                     ? resolveZeroArg(engine, extraResolver, triggerOp.name)
@@ -284,8 +283,7 @@ final class TemplateJitRuntime {
             }
             return false;
         } finally {
-            slot.base = prevBase;
-            slot.extra = prevExtra;
+            slot.set(prevBase, prevExtra);
         }
     }
 
@@ -474,7 +472,7 @@ final class TemplateJitRuntime {
         }
 
         CompiledTemplate compiled = engine.compile(value);
-        List<TemplateOp> ops = compiled.ops;
+        List<TemplateOp> ops = compiled.ops();
         int opCount = ops.size();
         if (opCount == 0) {
             return TRAP_SENTINEL;
@@ -664,8 +662,8 @@ final class TemplateJitRuntime {
                                    @NonNull TagResolver extraResolver,
                                    @NonNull RenderOptions options,
                                    @NonNull TrapReason reason) {
-        TemplateProfile profile = template.profile;
-        if (profile != null && profile.recordTrap(reason, engine.metrics)) {
+        TemplateProfile profile = template.profile();
+        if (profile != null && profile.recordTrap(reason, engine)) {
             profile.deoptimizeToConservative(engine);
         }
         return engine.deserializeAfterTrap(template, extraResolver, options, reason);

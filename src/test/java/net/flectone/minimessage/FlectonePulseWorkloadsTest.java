@@ -44,12 +44,12 @@ class FlectonePulseWorkloadsTest {
             for (int i = 0; i < 250; i++) {
                 entry.getValue().run();
             }
-            TemplateJitCompiler.awaitIdle(5000);
+            fmm.awaitJitIdle(5000);
             for (int i = 0; i < 50; i++) {
                 entry.getValue().run();
             }
         }
-        TemplateJitCompiler.awaitIdle(5000);
+        fmm.awaitJitIdle(5000);
 
         // Diagnostic dump of steady-state tiers & traps across templates
         String[][] templates = {
@@ -69,11 +69,11 @@ class FlectonePulseWorkloadsTest {
         System.out.println("\n=== JIT Steady-State Tier Diagnostics ===");
         for (String[] pair : templates) {
             CompiledTemplate ct = fmm.compile(pair[1]);
-            TemplateProfile p = ct.profile;
-            String tier = ct.jitRunner != null ? ct.jitRunner.tier().name() : (p != null ? p.tier.name() : "COLD");
-            int traps = p != null ? p.trapCount : 0;
-            int recompiles = p != null ? p.recompileCount : 0;
-            int poison = p != null ? p.poisonMask : 0;
+            TemplateProfile p = ct.profile();
+            String tier = ct.jitRunner() != null ? ct.jitRunner().tier().name() : (p != null ? p.tier().name() : "COLD");
+            int traps = p != null ? p.trapCount() : 0;
+            int recompiles = p != null ? p.recompileCount() : 0;
+            int poison = p != null ? p.poisonMask() : 0;
             System.out.printf("  %-44s | tier=%-18s | traps=%3d | recompiles=%d | poison=0x%02X%n",
                     pair[0], tier, traps, recompiles, poison);
         }

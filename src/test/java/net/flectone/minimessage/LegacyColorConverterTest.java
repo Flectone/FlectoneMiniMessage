@@ -56,7 +56,7 @@ class LegacyColorConverterTest {
         assertEquals("<green><b>hi <reset><red>world", LegacyColorConverter.toMiniMessage("&a&lhi &cworld"));
 
         // Verify actual rendered component has bold=NOT_SET on "world"
-        FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
         Component comp = mm.deserialize("&a&lhi &cworld", RenderOptions.builder().legacyColors(true).build());
         List<TestSupport.FlatSpan> spans = flatten(comp);
         assertEquals(2, spans.size());
@@ -138,7 +138,7 @@ class LegacyColorConverterTest {
 
     @Test
     void integratedLegacyAndMiniMessageMixedRendering() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
         RenderOptions opts = RenderOptions.builder().legacyColors(true).build();
 
         String mixed = "&a&lVIP &x&F&F&5&5&0&0Player <gradient:#00ffff:#ff00ff>Hello</gradient> {#112233}end";

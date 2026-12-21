@@ -46,12 +46,12 @@ class UserConfigsTest {
             for (int i = 0; i < warm; i++) {
                 entry.getValue().run();
             }
-            TemplateJitCompiler.awaitIdle(5000);
+            fmmPulse.awaitJitIdle(5000);
             for (int i = 0; i < 20; i++) {
                 entry.getValue().run();
             }
         }
-        TemplateJitCompiler.awaitIdle(5000);
+        fmmPulse.awaitJitIdle(5000);
 
         String[][] templates = {
                 {"User 01: doubleAngleChat", getStaticString("USER_DOUBLE_ANGLE_CHAT")},
@@ -69,14 +69,14 @@ class UserConfigsTest {
         System.out.println("\n=== Real User Configs JIT Steady-State Tier Diagnostics ===");
         for (String[] pair : templates) {
             CompiledTemplate ct = fmmPulse.compile(pair[1]);
-            TemplateProfile p = ct.profile;
-            String tier = ct.jitRunner != null ? ct.jitRunner.tier().name() : (p != null ? p.tier.name() : "COLD");
-            int ops = p != null ? p.totalOpCount : ct.ops.size();
-            int traps = p != null ? p.trapCount : 0;
-            int recompiles = p != null ? p.recompileCount : 0;
-            int poison = p != null ? p.poisonMask : 0;
-            String reason = p != null && p.lastCompileError != null ? p.lastCompileError.toString()
-                    : (p != null && p.lastRejectReason != null ? p.lastRejectReason : "");
+            TemplateProfile p = ct.profile();
+            String tier = ct.jitRunner() != null ? ct.jitRunner().tier().name() : (p != null ? p.tier().name() : "COLD");
+            int ops = p != null ? p.totalOpCount() : ct.ops().size();
+            int traps = p != null ? p.trapCount() : 0;
+            int recompiles = p != null ? p.recompileCount() : 0;
+            int poison = p != null ? p.poisonMask() : 0;
+            String reason = p != null && p.lastCompileError() != null ? p.lastCompileError().toString()
+                    : (p != null && p.lastRejectReason() != null ? p.lastRejectReason() : "");
             System.out.printf("  %-36s | ops=%3d | tier=%-18s | traps=%3d | recompiles=%d | poison=0x%02X | %s%n",
                     pair[0], ops, tier, traps, recompiles, poison, reason);
         }
@@ -86,14 +86,14 @@ class UserConfigsTest {
         CompiledTemplate ct6 = fmmPulse.compile(getStaticString("USER_NESTED_LANG_ENTITY"));
         CompiledTemplate ct7 = fmmPulse.compile(getStaticString("USER_SEED_UNCLOSED_HOVER"));
         CompiledTemplate ct8 = fmmPulse.compile(getStaticString("USER_CUSTOM_URL_UNCLOSED_QUOTE"));
-        assertNotNull(ct5.jitRunner, "User 05 should be JIT compiled");
-        assertTrue(ct5.jitRunner.tier() == JitTier.TIER2_SPECULATIVE || ct5.jitRunner.tier() == JitTier.TIER1_CONSERVATIVE);
-        assertNotNull(ct6.jitRunner, "User 06 should be JIT compiled");
-        assertTrue(ct6.jitRunner.tier() == JitTier.TIER2_SPECULATIVE || ct6.jitRunner.tier() == JitTier.TIER1_CONSERVATIVE);
-        assertNotNull(ct7.jitRunner, "User 07 should be JIT compiled");
-        assertTrue(ct7.jitRunner.tier() == JitTier.TIER2_SPECULATIVE || ct7.jitRunner.tier() == JitTier.TIER1_CONSERVATIVE);
-        assertNotNull(ct8.jitRunner, "User 08 should promote to FALLBACK_DIRECT");
-        assertEquals(JitTier.FALLBACK_DIRECT, ct8.jitRunner.tier());
+        assertNotNull(ct5.jitRunner(), "User 05 should be JIT compiled");
+        assertTrue(ct5.jitRunner().tier() == JitTier.TIER2_SPECULATIVE || ct5.jitRunner().tier() == JitTier.TIER1_CONSERVATIVE);
+        assertNotNull(ct6.jitRunner(), "User 06 should be JIT compiled");
+        assertTrue(ct6.jitRunner().tier() == JitTier.TIER2_SPECULATIVE || ct6.jitRunner().tier() == JitTier.TIER1_CONSERVATIVE);
+        assertNotNull(ct7.jitRunner(), "User 07 should be JIT compiled");
+        assertTrue(ct7.jitRunner().tier() == JitTier.TIER2_SPECULATIVE || ct7.jitRunner().tier() == JitTier.TIER1_CONSERVATIVE);
+        assertNotNull(ct8.jitRunner(), "User 08 should promote to FALLBACK_DIRECT");
+        assertEquals(JitTier.FALLBACK_DIRECT, ct8.jitRunner().tier());
     }
 
     @Test
@@ -149,8 +149,8 @@ class UserConfigsTest {
         for (int i = 0; i < TemplateJitCompiler.COMPILE_THRESHOLD + 5; i++) {
             assertParity("lang hot", () -> adv.deserialize(langTmpl, ppName), () -> fmm.deserialize(ctLang, ppName, RenderOptions.DEFAULT));
         }
-        TemplateJitCompiler.awaitIdle(5000);
-        assertNotNull(ctLang.jitRunner, "<lang:<name>> should be JIT compiled");
+        fmm.awaitJitIdle(5000);
+        assertNotNull(ctLang.jitRunner(), "<lang:<name>> should be JIT compiled");
 
         TagResolver insName = LazyTagResolver.of(new TagResolver[]{
                 base,
@@ -169,8 +169,8 @@ class UserConfigsTest {
         for (int i = 0; i < 10; i++) {
             assertParity("unclosed pp", () -> adv.deserialize(unclosedQuote, ppMsg), () -> fmm.deserialize(ctUnclosed, ppMsg, RenderOptions.DEFAULT));
         }
-        assertNotNull(ctUnclosed.jitRunner);
-        assertEquals(JitTier.FALLBACK_DIRECT, ctUnclosed.jitRunner.tier());
+        assertNotNull(ctUnclosed.jitRunner());
+        assertEquals(JitTier.FALLBACK_DIRECT, ctUnclosed.jitRunner().tier());
 
         TagResolver insMsg = LazyTagResolver.of(new TagResolver[]{
                 base,
