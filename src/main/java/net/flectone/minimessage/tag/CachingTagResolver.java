@@ -20,13 +20,12 @@ import java.util.function.Consumer;
  * Per-message caching tag resolver: if the same tag (with identical arguments) appears
  * multiple times in one message, its handler runs only once.
  */
+@Accessors(fluent = true)
 public final class CachingTagResolver implements TagResolver {
 
     @Getter
-    @Accessors(fluent = true)
     private final @Nullable Set<String> names;
     @Getter
-    @Accessors(fluent = true)
     private final @Nullable String singleName;
     private final @NonNull BiFunction<ArgumentQueue, Context, Tag> handler;
     private final @Nullable Consumer<ParsingException> errorHandler;

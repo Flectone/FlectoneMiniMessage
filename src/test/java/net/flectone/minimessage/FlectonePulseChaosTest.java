@@ -1,6 +1,7 @@
 package net.flectone.minimessage;
 
 import net.flectone.minimessage.benchmark.FlectonePulseChaosBenchmark;
+import net.flectone.minimessage.internal.jit.TemplateProfile;
 import net.kyori.adventure.text.Component;
 import org.junit.jupiter.api.Test;
 
@@ -68,7 +69,7 @@ class FlectonePulseChaosTest {
             CompiledTemplate ct = fmmPulse.compile(pair[1]);
             TemplateProfile p = ct.profile();
             String tier = ct.jitRunner() != null ? ct.jitRunner().tier().name() : (p != null ? p.tier().name() : "COLD");
-            int ops = p != null ? p.totalOpCount() : ct.ops().size();
+            int ops = p != null ? p.totalOpCount() : ct.ast().ops().size();
             int traps = p != null ? p.trapCount() : 0;
             int recompiles = p != null ? p.recompileCount() : 0;
             int poison = p != null ? p.poisonMask() : 0;

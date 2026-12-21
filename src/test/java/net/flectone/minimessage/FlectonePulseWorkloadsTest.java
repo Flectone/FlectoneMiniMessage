@@ -1,6 +1,7 @@
 package net.flectone.minimessage;
 
 import net.flectone.minimessage.benchmark.FlectonePulseWorkloadBenchmark;
+import net.flectone.minimessage.internal.jit.TemplateProfile;
 import net.kyori.adventure.text.Component;
 import org.junit.jupiter.api.Test;
 

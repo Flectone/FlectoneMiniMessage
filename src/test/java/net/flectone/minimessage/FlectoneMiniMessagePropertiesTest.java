@@ -1,5 +1,6 @@
 package net.flectone.minimessage;
 
+import net.flectone.minimessage.internal.jit.JitTier;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.Tag;

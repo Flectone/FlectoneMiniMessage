@@ -17,6 +17,7 @@ import java.util.function.Function;
  * <p>To reload configuration at runtime, close the old {@link FlectoneMiniMessage} instance via
  * {@link FlectoneMiniMessage#close()} and construct a new instance with updated properties.</p>
  */
+@lombok.Builder(toBuilder = true, builderClassName = "Builder")
 public record FlectoneMiniMessageProperties(
         boolean jitEnabled,
         boolean jitSpeculative,
@@ -170,13 +171,6 @@ public record FlectoneMiniMessageProperties(
         return DEFAULTS.toBuilder();
     }
 
-    /**
-     * Creates a new builder pre-populated with all values from this instance.
-     */
-    public @NonNull Builder toBuilder() {
-        return new Builder(this);
-    }
-
     private static @Nullable String readRaw(@NonNull Function<String, @Nullable String> propLookup,
                                             @NonNull Function<String, @Nullable String> envLookup,
                                             @NonNull String propertyKey) {
@@ -227,103 +221,6 @@ public record FlectoneMiniMessageProperties(
         } catch (NumberFormatException ignored) {
             return fallback;
         }
-    }
-
-    /**
-     * Fluent builder for {@link FlectoneMiniMessageProperties}.
-     */
-    public static final class Builder {
-
-        private boolean jitEnabled;
-        private boolean jitSpeculative;
-        private boolean jitFallbackDirect;
-        private boolean metricsEnabled;
-        private long jitWorkerIdleTimeoutSeconds;
-        private int jitQueueCapacity;
-        private int jitProfileStartThreshold;
-        private int jitCompileThreshold;
-        private int jitFallbackDirectThreshold;
-        private int jitMaxOps;
-        private int jitMaxClassfileBytes;
-        private int jitMaxActiveClasses;
-        private int jitMaxRecompiles;
-        private int templateCacheSize;
-        private int legacyCacheSize;
-        private int colorCacheSize;
-        private int maxHoverCompileDepth;
-        private int maxPreprocessDepth;
-        private int metricsMaxTrackedShapes;
-        private int metricsMaxErrorTypes;
-
-        private Builder(@NonNull FlectoneMiniMessageProperties source) {
-            this.jitEnabled = source.jitEnabled;
-            this.jitSpeculative = source.jitSpeculative;
-            this.jitFallbackDirect = source.jitFallbackDirect;
-            this.metricsEnabled = source.metricsEnabled;
-            this.jitWorkerIdleTimeoutSeconds = source.jitWorkerIdleTimeoutSeconds;
-            this.jitQueueCapacity = source.jitQueueCapacity;
-            this.jitProfileStartThreshold = source.jitProfileStartThreshold;
-            this.jitCompileThreshold = source.jitCompileThreshold;
-            this.jitFallbackDirectThreshold = source.jitFallbackDirectThreshold;
-            this.jitMaxOps = source.jitMaxOps;
-            this.jitMaxClassfileBytes = source.jitMaxClassfileBytes;
-            this.jitMaxActiveClasses = source.jitMaxActiveClasses;
-            this.jitMaxRecompiles = source.jitMaxRecompiles;
-            this.templateCacheSize = source.templateCacheSize;
-            this.legacyCacheSize = source.legacyCacheSize;
-            this.colorCacheSize = source.colorCacheSize;
-            this.maxHoverCompileDepth = source.maxHoverCompileDepth;
-            this.maxPreprocessDepth = source.maxPreprocessDepth;
-            this.metricsMaxTrackedShapes = source.metricsMaxTrackedShapes;
-            this.metricsMaxErrorTypes = source.metricsMaxErrorTypes;
-        }
-
-        public @NonNull Builder jitEnabled(boolean value) { this.jitEnabled = value; return this; }
-        public @NonNull Builder jitSpeculative(boolean value) { this.jitSpeculative = value; return this; }
-        public @NonNull Builder jitFallbackDirect(boolean value) { this.jitFallbackDirect = value; return this; }
-        public @NonNull Builder metricsEnabled(boolean value) { this.metricsEnabled = value; return this; }
-        public @NonNull Builder jitWorkerIdleTimeoutSeconds(long value) { this.jitWorkerIdleTimeoutSeconds = value; return this; }
-        public @NonNull Builder jitQueueCapacity(int value) { this.jitQueueCapacity = value; return this; }
-        public @NonNull Builder jitProfileStartThreshold(int value) { this.jitProfileStartThreshold = value; return this; }
-        public @NonNull Builder jitCompileThreshold(int value) { this.jitCompileThreshold = value; return this; }
-        public @NonNull Builder jitFallbackDirectThreshold(int value) { this.jitFallbackDirectThreshold = value; return this; }
-        public @NonNull Builder jitMaxOps(int value) { this.jitMaxOps = value; return this; }
-        public @NonNull Builder jitMaxClassfileBytes(int value) { this.jitMaxClassfileBytes = value; return this; }
-        public @NonNull Builder jitMaxActiveClasses(int value) { this.jitMaxActiveClasses = value; return this; }
-        public @NonNull Builder jitMaxRecompiles(int value) { this.jitMaxRecompiles = value; return this; }
-        public @NonNull Builder templateCacheSize(int value) { this.templateCacheSize = value; return this; }
-        public @NonNull Builder legacyCacheSize(int value) { this.legacyCacheSize = value; return this; }
-        public @NonNull Builder colorCacheSize(int value) { this.colorCacheSize = value; return this; }
-        public @NonNull Builder maxHoverCompileDepth(int value) { this.maxHoverCompileDepth = value; return this; }
-        public @NonNull Builder maxPreprocessDepth(int value) { this.maxPreprocessDepth = value; return this; }
-        public @NonNull Builder metricsMaxTrackedShapes(int value) { this.metricsMaxTrackedShapes = value; return this; }
-        public @NonNull Builder metricsMaxErrorTypes(int value) { this.metricsMaxErrorTypes = value; return this; }
-
-        public @NonNull FlectoneMiniMessageProperties build() {
-            return new FlectoneMiniMessageProperties(
-                    jitEnabled,
-                    jitSpeculative,
-                    jitFallbackDirect,
-                    metricsEnabled,
-                    jitWorkerIdleTimeoutSeconds,
-                    jitQueueCapacity,
-                    jitProfileStartThreshold,
-                    jitCompileThreshold,
-                    jitFallbackDirectThreshold,
-                    jitMaxOps,
-                    jitMaxClassfileBytes,
-                    jitMaxActiveClasses,
-                    jitMaxRecompiles,
-                    templateCacheSize,
-                    legacyCacheSize,
-                    colorCacheSize,
-                    maxHoverCompileDepth,
-                    maxPreprocessDepth,
-                    metricsMaxTrackedShapes,
-                    metricsMaxErrorTypes
-            );
-        }
-
     }
 
 }

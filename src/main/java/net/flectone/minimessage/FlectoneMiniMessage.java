@@ -1,5 +1,6 @@
 package net.flectone.minimessage;
 
+import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.experimental.Accessors;
@@ -8,23 +9,27 @@ import net.flectone.minimessage.EngineResources.EngineLifecycle;
 import net.flectone.minimessage.EngineResources.Open;
 import net.flectone.minimessage.converter.ComponentConverter;
 import net.flectone.minimessage.converter.LegacyColorConverter;
-import net.flectone.minimessage.tag.LazyTagResolver;
+import net.flectone.minimessage.internal.jit.AdventureContextBridge;
+import net.flectone.minimessage.internal.jit.JitEngine;
+import net.flectone.minimessage.internal.jit.JitMetricsCollector;
+import net.flectone.minimessage.internal.jit.JitRunner;
+import net.flectone.minimessage.internal.jit.TemplateProfile;
+import net.flectone.minimessage.internal.jit.TrapReason;
+import net.flectone.minimessage.internal.template.FallbackCause;
+import net.flectone.minimessage.internal.template.FallbackTriggerKind;
+import net.flectone.minimessage.internal.template.RenderOptionSupport;
+import net.flectone.minimessage.internal.template.TemplateOp.OpenTagOp;
 import net.flectone.minimessage.tag.StandardTagIndex;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.Context;
 import net.kyori.adventure.text.minimessage.MiniMessage;
-import net.kyori.adventure.text.minimessage.tag.Tag;
-import net.kyori.adventure.text.minimessage.tag.resolver.ArgumentQueue;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.kyori.adventure.text.minimessage.tag.standard.StandardTags;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
-import java.util.function.Predicate;
 
 /**
  * High-performance compiled MiniMessage engine with built-in legacy color conversion,
@@ -34,24 +39,33 @@ import java.util.function.Predicate;
  * detach all engine resources, stop the background JIT worker thread, and release cached templates and
  * hidden classes.</p>
  */
+@Accessors(fluent = true)
 public final class FlectoneMiniMessage implements AutoCloseable {
 
-    private final MiniMessage fallbackMiniMessage;
+    @Getter(AccessLevel.PACKAGE)
+    private final @NonNull MiniMessage fallbackMiniMessage;
     private final MiniMessage serializerMiniMessage;
-    private final TagResolver defaultTags;
+    @Getter(AccessLevel.PACKAGE)
+    private final @NonNull TagResolver defaultTags;
+    @Getter(AccessLevel.PACKAGE)
     private final int defaultFastMask;
     @Getter
-    @Accessors(fluent = true)
-    private final LegacyColorConverter legacyConverter;
+    private final @NonNull LegacyColorConverter legacyConverter;
     private final RenderOptions defaultOptions;
-    private final FlectoneMiniMessageProperties properties;
+    /**
+     * Returns the immutable {@link FlectoneMiniMessageProperties} bound to this instance.
+     *
+     * @return instance configuration properties
+     */
+    @Getter
+    private final @NonNull FlectoneMiniMessageProperties properties;
     private final boolean jitEnabled;
-    private final boolean metricsEnabled;
     private final AtomicReference<EngineLifecycle> lifecycle;
     private final TemplateCompiler closedFallbackCompiler;
-    private final Context context;
-    private final Function<String, CompiledTemplate> compiler = this::compile;
+    @Getter(AccessLevel.PACKAGE)
+    private final @NonNull Context context;
     private final @Nullable JitMetricsCollector metrics;
+    private final @NonNull EngineJitHost jitHost;
 
     @Builder
     private FlectoneMiniMessage(@Nullable MiniMessage miniMessage,
@@ -62,7 +76,6 @@ public final class FlectoneMiniMessage implements AutoCloseable {
                                 @Nullable FlectoneMiniMessageProperties properties) {
         this.properties = properties != null ? properties : FlectoneMiniMessageProperties.fromEnvironment();
         this.jitEnabled = this.properties.jitEnabled();
-        this.metricsEnabled = this.properties.metricsEnabled();
         this.defaultTags = tags != null ? tags : StandardTags.defaults();
         this.defaultFastMask = StandardTagIndex.fastStandardTagsMask(this.defaultTags);
         this.fallbackMiniMessage = miniMessage != null
@@ -79,17 +92,18 @@ public final class FlectoneMiniMessage implements AutoCloseable {
                 : TemplateCache.bounded(this.properties.templateCacheSize()));
         this.defaultOptions = defaultOptions != null ? defaultOptions : RenderOptions.DEFAULT;
 
-        EngineResources resources = new EngineResources(resolvedCache, this.properties, this.jitEnabled);
-        this.lifecycle = new AtomicReference<>(new Open(resources));
-        this.closedFallbackCompiler = new TemplateCompiler(
-                this.properties.toBuilder().colorCacheSize(0).build());
-        this.metrics = this.metricsEnabled
+        this.metrics = this.properties.metricsEnabled()
                 ? new JitMetricsCollector(
                 this.defaultTags == TagResolver.empty(),
                 this.properties,
                 this::activeJitClassCount)
                 : null;
+        EngineResources resources = new EngineResources(resolvedCache, this.properties, this.jitEnabled, this.metrics);
+        this.lifecycle = new AtomicReference<>(new Open(resources));
+        this.closedFallbackCompiler = new TemplateCompiler(
+                this.properties.toBuilder().colorCacheSize(0).build());
         this.context = AdventureContextBridge.captureContext(this.fallbackMiniMessage);
+        this.jitHost = new EngineJitHost(this);
     }
 
     private @Nullable EngineResources openResources() {
@@ -98,16 +112,7 @@ public final class FlectoneMiniMessage implements AutoCloseable {
 
     private int activeJitClassCount() {
         EngineResources res = openResources();
-        return res != null && res.jitCompiler != null ? res.jitCompiler.activeJitClassCount() : 0;
-    }
-
-    /**
-     * Returns the immutable {@link FlectoneMiniMessageProperties} bound to this instance.
-     *
-     * @return instance configuration properties
-     */
-    public @NonNull FlectoneMiniMessageProperties properties() {
-        return properties;
+        return res != null ? res.activeJitClassCount() : 0;
     }
 
     /**
@@ -140,26 +145,7 @@ public final class FlectoneMiniMessage implements AutoCloseable {
      * @return the compiled template
      */
     public @NonNull CompiledTemplate compile(@NonNull String message) {
-        if (message.isEmpty()) return CompiledTemplate.EMPTY;
-
-        EngineResources res = openResources();
-        if (res == null) {
-            CompiledTemplate compiled = closedFallbackCompiler.compile(message);
-            if (metricsEnabled) {
-                metrics.recordAstCompile();
-            }
-            return compiled;
-        }
-
-        CompiledTemplate cached = res.templateCache.getIfPresent(message);
-        if (cached != null) return cached;
-
-        CompiledTemplate compiled = res.templateCompiler.compile(message);
-        if (metricsEnabled) {
-            metrics.recordAstCompile();
-        }
-        res.templateCache.put(message, compiled);
-        return compiled;
+        return compileWithResources(openResources(), message);
     }
 
     /**
@@ -229,35 +215,19 @@ public final class FlectoneMiniMessage implements AutoCloseable {
         EngineResources res = openResources();
 
         if (options.legacyColors()) {
-            if (metricsEnabled) {
-                metrics.recordLegacyRender();
-            }
-            BoundedCache<String, CompiledTemplate> legacyCache = res != null ? res.legacyCache : null;
-            if (legacyCache != null) {
-                CompiledTemplate cached = legacyCache.get(message);
-                if (cached != null) {
-                    return deserializeWithResources(res, cached, resolver, options);
-                }
-                String prepared = legacyConverter.convert(message);
-                CompiledTemplate compiled = compileWithResources(res, prepared);
-                if (legacyCache.put(message, compiled) && metricsEnabled) {
-                    metrics.recordLegacyCacheClear();
-                }
-                return deserializeWithResources(res, compiled, resolver, options);
-            }
-            return deserializeWithResources(res, compileWithResources(res, legacyConverter.convert(message)), resolver, options);
+            return deserializeLegacy(res, message, resolver, options);
         }
 
         String prepared = message.indexOf('§') >= 0 ? message.replace('§', '&') : message;
 
         // Fast-bail for uncached strings known to contain a Modifying tag from defaultTags
-        if (res != null && !res.knownModifyingPrefixes.isEmpty() && resolver == TagResolver.empty()) {
-            CompiledTemplate cached = res.templateCache.getIfPresent(prepared);
+        if (res != null && res.hasKnownModifyingPrefixes() && resolver == TagResolver.empty()) {
+            CompiledTemplate cached = res.getCachedTemplate(prepared);
             if (cached != null) {
                 return deserializeWithResources(res, cached, resolver, options);
             }
-            if (containsAnyModifyingTag(prepared, res.knownModifyingPrefixes)) {
-                if (metricsEnabled) {
+            if (res.matchesKnownModifyingPrefix(prepared)) {
+                if (metrics != null) {
                     metrics.recordOptions(options);
                     metrics.recordDefaultModifyingFastBail();
                     metrics.recordAdventureFallbackRender();
@@ -269,23 +239,44 @@ public final class FlectoneMiniMessage implements AutoCloseable {
         return deserializeWithResources(res, compileWithResources(res, prepared), resolver, options);
     }
 
+    private @NonNull Component deserializeLegacy(@Nullable EngineResources res,
+                                                 @NonNull String message,
+                                                 @NonNull TagResolver resolver,
+                                                 @NonNull RenderOptions options) {
+        if (metrics != null) {
+            metrics.recordLegacyRender();
+        }
+        if (res != null && res.hasLegacyCache()) {
+            CompiledTemplate cached = res.getCachedLegacy(message);
+            if (cached != null) {
+                return deserializeWithResources(res, cached, resolver, options);
+            }
+            CompiledTemplate compiled = compileWithResources(res, legacyConverter.convert(message));
+            if (res.putCachedLegacy(message, compiled) && metrics != null) {
+                metrics.recordLegacyCacheClear();
+            }
+            return deserializeWithResources(res, compiled, resolver, options);
+        }
+        return deserializeWithResources(res, compileWithResources(res, legacyConverter.convert(message)), resolver, options);
+    }
+
     private @NonNull CompiledTemplate compileWithResources(@Nullable EngineResources res, @NonNull String message) {
         if (message.isEmpty()) return CompiledTemplate.EMPTY;
         if (res == null) {
             CompiledTemplate compiled = closedFallbackCompiler.compile(message);
-            if (metricsEnabled) {
+            if (metrics != null) {
                 metrics.recordAstCompile();
             }
             return compiled;
         }
-        CompiledTemplate cached = res.templateCache.getIfPresent(message);
+        CompiledTemplate cached = res.getCachedTemplate(message);
         if (cached != null) return cached;
 
-        CompiledTemplate compiled = res.templateCompiler.compile(message);
-        if (metricsEnabled) {
+        CompiledTemplate compiled = res.compileTemplate(message);
+        if (metrics != null) {
             metrics.recordAstCompile();
         }
-        res.templateCache.put(message, compiled);
+        res.putCachedTemplate(message, compiled);
         return compiled;
     }
 
@@ -307,23 +298,21 @@ public final class FlectoneMiniMessage implements AutoCloseable {
                                                         @NonNull RenderOptions options) {
         Component plain = template.plainComponent();
         if (plain != null) {
-            if (metricsEnabled) {
+            if (metrics != null) {
                 metrics.recordPlainRender();
             }
             return plain;
         }
 
-        if (metricsEnabled) {
+        if (metrics != null) {
             metrics.recordOptions(options);
         }
 
-        if (jitEnabled && res != null) {
-            TemplateProfile profile = res.existingProfile(template);
-            if (profile != null) {
-                JitRunner runner = profile.runner();
-                if (runner != null) {
-                    return runner.render(this, resolver, options);
-                }
+        JitEngine jit = jitEnabled && res != null ? res.jit() : null;
+        if (jit != null) {
+            Component fast = jit.tryExecute(jitHost, res.existingProfile(template), resolver, options);
+            if (fast != null) {
+                return fast;
             }
         }
 
@@ -335,23 +324,9 @@ public final class FlectoneMiniMessage implements AutoCloseable {
                                   @NonNull RenderOptions options,
                                   @NonNull TrapReason reason) {
         EngineResources res = openResources();
-        if (res != null && jitEnabled) {
-            TemplateProfile profile = res.existingProfile(template);
-            if (profile != null) {
-                TemplateProfile.TrapOutcome outcome = profile.recordTrap(reason, properties.jitMaxRecompiles());
-                if (metricsEnabled) {
-                    metrics.recordTrap(reason, outcome.poisonedNow());
-                    if (outcome.deoptTier2ToTier1()) {
-                        metrics.recordDeoptTier2ToTier1();
-                    }
-                    if (outcome.deoptToPermanent()) {
-                        metrics.recordDeoptToPermanent(template, profile, outcome.tier1Bailout());
-                    }
-                }
-                if (outcome.needsConservativeRecompile() && res.jitCompiler != null) {
-                    res.jitCompiler.enqueueCompile(this, template, profile, false);
-                }
-            }
+        JitEngine jit = jitEnabled && res != null ? res.jit() : null;
+        if (jit != null) {
+            jit.recordTrap(jitHost, template, template.ast(), res.existingProfile(template), reason);
         }
         return deserializeInterpreted(res, template, extraResolver, options, false);
     }
@@ -361,27 +336,19 @@ public final class FlectoneMiniMessage implements AutoCloseable {
                                                       @NonNull TagResolver resolver,
                                                       @NonNull RenderOptions options,
                                                       boolean allowProfileAndPromote) {
-        boolean jitActive = jitEnabled && res != null && res.jitCompiler != null;
-        TemplateProfile profile = jitActive ? res.existingProfile(template) : null;
+        JitEngine jit = jitEnabled && res != null ? res.jit() : null;
+        TemplateProfile profile = jit != null ? res.existingProfile(template) : null;
         boolean collectProfile = false;
-        if (allowProfileAndPromote && jitActive) {
-            if (profile == null) {
-                if (template.incrementHits() >= properties.jitProfileStartThreshold()) {
-                    profile = res.getOrCreateProfile(template);
-                }
+        if (allowProfileAndPromote && jit != null) {
+            if (profile == null && template.incrementHits() >= properties.jitProfileStartThreshold()) {
+                profile = res.getOrCreateProfile(template);
             }
-            if (profile != null && profile.tier() == JitTier.INTERPRETER) {
-                collectProfile = true;
-                profile.recordOptions(options);
-                int inv = profile.incrementInvocations();
-                if (inv >= properties.jitCompileThreshold() && !profile.isCompileInFlight()) {
-                    res.jitCompiler.enqueueCompile(this, template, profile,
-                            profile.shouldSpeculate(properties.jitSpeculative()));
-                }
+            if (profile != null) {
+                collectProfile = jit.beginInterpreterRender(jitHost, template, template.ast(), profile, options);
             }
         }
 
-        TagResolver effectiveResolver = combineWithDefaultTags(resolver);
+        TagResolver effectiveResolver = RenderOptionSupport.combineResolvers(defaultTags, resolver);
         int fastMask = StandardTagIndex.fastStandardTagsMask(defaultTags, resolver);
 
         Object[] slot = AdventureContextBridge.slot();
@@ -390,8 +357,8 @@ public final class FlectoneMiniMessage implements AutoCloseable {
         AdventureContextBridge.set(slot, defaultTags, resolver);
 
         String modifyingTag = null;
-        CompiledTemplate.OpenTagOp triggerOp = null;
-        byte triggerKind = TemplateRenderer.FALLBACK_NONE;
+        OpenTagOp triggerOp = null;
+        FallbackTriggerKind triggerKind = FallbackTriggerKind.NONE;
         FallbackCause fallbackCause = FallbackCause.OTHER;
         try {
             TemplateRenderer renderer = new TemplateRenderer(
@@ -399,14 +366,14 @@ public final class FlectoneMiniMessage implements AutoCloseable {
                     fastMask,
                     fallbackMiniMessage,
                     context,
-                    compiler,
+                    jitHost.astCompiler(),
                     options,
                     collectProfile ? profile : null,
                     properties.maxPreprocessDepth()
             );
-            Component rendered = renderer.render(template);
+            Component rendered = renderer.render(template.ast());
             if (rendered != null) {
-                if (metricsEnabled) {
+                if (metrics != null) {
                     metrics.recordInterpreterRender();
                 }
                 return rendered;
@@ -421,36 +388,17 @@ public final class FlectoneMiniMessage implements AutoCloseable {
             AdventureContextBridge.set(slot, prevBase, prevExtra);
         }
 
-        if (metricsEnabled) {
+        if (metrics != null) {
             metrics.recordAdventureFallbackRender();
-            metrics.recordFallback(fallbackCause, template, profile);
+            metrics.recordFallback(fallbackCause, template.ast(), profile);
         }
 
         if (modifyingTag != null && res != null && resolver == TagResolver.empty() && defaultTags.has(modifyingTag)) {
-            res.knownModifyingPrefixes.add("<" + modifyingTag);
+            res.recordKnownModifyingPrefix(modifyingTag);
         }
 
-        boolean emptyExtraDirect = resolver == TagResolver.empty() && !options.hasRenderHooks();
-        boolean triggerDirect = triggerOp != null
-                && !triggerOp.hasDynamicArgs
-                && triggerKind != TemplateRenderer.FALLBACK_NONE;
-        if (allowProfileAndPromote
-                && jitActive
-                && properties.jitFallbackDirect()
-                && profile != null
-                && options.runCommandClickHandler() == null
-                && !options.preserveOpenColorTags()
-                && (emptyExtraDirect || triggerDirect)
-                && !profile.isPoisoned(TemplateProfile.POISON_FALLBACK_DIRECT)
-                && profile.runner() == null
-                && profile.incrementFallbackHits() >= properties.jitFallbackDirectThreshold()) {
-            if (profile.installFallbackDirect(
-                    TemplateJitCompiler.createFallbackDirectRunner(
-                            template, defaultFastMask, emptyExtraDirect, triggerOp, triggerKind))) {
-                if (metricsEnabled) {
-                    metrics.recordFallbackDirectPromoted();
-                }
-            }
+        if (allowProfileAndPromote && jit != null) {
+            jit.maybePromoteFallbackDirect(template, profile, defaultFastMask, resolver, options, triggerOp, triggerKind);
         }
 
         return fallbackDeserialize(template.source(), effectiveResolver, options);
@@ -532,23 +480,30 @@ public final class FlectoneMiniMessage implements AutoCloseable {
         return metrics.drainSnapshot();
     }
 
-    // ---- Package-private accessors for JIT runtime, compiler & tests ----
+    // ---- Package-private hooks for EngineJitHost & tests ----
 
-    int defaultFastMask() {
-        return defaultFastMask;
+    void recordTier2StaticRender() {
+        if (metrics != null) metrics.recordTier2StaticRender();
     }
 
-    boolean metricsEnabled() {
-        return metricsEnabled;
+    void recordTier2DynamicRender() {
+        if (metrics != null) metrics.recordTier2DynamicRender();
     }
 
-    @NonNull JitMetricsCollector metrics() {
-        return Objects.requireNonNull(metrics);
+    void recordTier1Render() {
+        if (metrics != null) metrics.recordTier1Render();
     }
 
-    @NonNull TemplateCompiler templateCompiler() {
-        EngineResources res = openResources();
-        return res != null ? res.templateCompiler : closedFallbackCompiler;
+    void recordFallbackDirectRender() {
+        if (metrics != null) metrics.recordFallbackDirectRender();
+    }
+
+    @NonNull Component fallbackDeserializeDirect(@NonNull String source, @NonNull TagResolver resolver, @NonNull RenderOptions options) {
+        return fallbackDeserialize(source, resolver, options);
+    }
+
+    @NonNull Component fallbackDeserializeWithExtra(@NonNull String source, @NonNull TagResolver extraResolver, @NonNull RenderOptions options) {
+        return fallbackDeserialize(source, RenderOptionSupport.combineResolvers(defaultTags, extraResolver), options);
     }
 
     @Nullable TemplateProfile profileOf(@NonNull CompiledTemplate template) {
@@ -561,125 +516,20 @@ public final class FlectoneMiniMessage implements AutoCloseable {
         return profile != null ? profile.runner() : null;
     }
 
-    void recordTier2StaticRender() {
-        if (metricsEnabled) {
-            metrics.recordTier2StaticRender();
-        }
-    }
-
-    void recordTier2DynamicRender() {
-        if (metricsEnabled) {
-            metrics.recordTier2DynamicRender();
-        }
-    }
-
-    void recordTier1Render() {
-        if (metricsEnabled) {
-            metrics.recordTier1Render();
-        }
-    }
-
-    void recordFallbackDirectRender() {
-        if (metricsEnabled) {
-            metrics.recordFallbackDirectRender();
-        }
-    }
-
     void awaitJitIdle(long timeoutMs) {
         EngineResources res = openResources();
-        if (res != null && res.jitCompiler != null) {
-            res.jitCompiler.awaitIdle(timeoutMs);
+        if (res != null) {
+            res.awaitJitIdle(timeoutMs);
         }
     }
 
     boolean isJitWorkerAlive() {
         EngineResources res = openResources();
-        return res != null && res.jitCompiler != null && res.jitCompiler.isWorkerAlive();
-    }
-
-    @NonNull TagResolver defaultTags() {
-        return defaultTags;
-    }
-
-    @NonNull MiniMessage fallbackMiniMessage() {
-        return fallbackMiniMessage;
-    }
-
-    @NonNull Context context() {
-        return context;
-    }
-
-    @NonNull Function<String, CompiledTemplate> compilerFunction() {
-        return compiler;
-    }
-
-    @NonNull String resolvePreProcessString(@NonNull String raw, @NonNull TagResolver extraResolver) {
-        TagResolver effective = combineWithDefaultTags(extraResolver);
-        int fastMask = StandardTagIndex.fastStandardTagsMask(defaultTags, extraResolver);
-        return new TemplateRenderer(effective, fastMask, fallbackMiniMessage, context, compiler, RenderOptions.DEFAULT, null,
-                properties().maxPreprocessDepth())
-                .resolvePreProcessString(raw);
-    }
-
-    @Nullable String resolveUnquotedPreProcessString(@NonNull String raw, @NonNull TagResolver extraResolver, boolean isLastArg) {
-        TagResolver effective = combineWithDefaultTags(extraResolver);
-        int fastMask = StandardTagIndex.fastStandardTagsMask(defaultTags, extraResolver);
-        return new TemplateRenderer(effective, fastMask, fallbackMiniMessage, context, compiler, RenderOptions.DEFAULT, null,
-                properties().maxPreprocessDepth())
-                .resolveUnquotedPreProcessString(raw, isLastArg);
-    }
-
-    @NonNull Component fallbackDeserializeDirect(@NonNull String source, @NonNull TagResolver resolver, @NonNull RenderOptions options) {
-        return fallbackDeserialize(source, resolver, options);
-    }
-
-    @NonNull Component fallbackDeserializeWithExtra(@NonNull String source, @NonNull TagResolver extraResolver, @NonNull RenderOptions options) {
-        return fallbackDeserialize(source, combineWithDefaultTags(extraResolver), options);
-    }
-
-    private static boolean containsAnyModifyingTag(@NonNull String source, @NonNull Set<String> prefixes) {
-        for (String prefix : prefixes) {
-            int idx = source.indexOf(prefix);
-            while (idx >= 0) {
-                int after = idx + prefix.length();
-                if (after < source.length()) {
-                    char next = source.charAt(after);
-                    if (next == '>' || next == ':' || next == '/') {
-                        return true;
-                    }
-                }
-                idx = source.indexOf(prefix, idx + 1);
-            }
-        }
-        return false;
-    }
-
-    private @NonNull TagResolver combineWithDefaultTags(@NonNull TagResolver resolver) {
-        if (defaultTags == TagResolver.empty()) return resolver;
-        if (resolver == TagResolver.empty()) return defaultTags;
-        return LazyTagResolver.append(defaultTags, resolver);
+        return res != null && res.isJitWorkerAlive();
     }
 
     private @NonNull Component fallbackDeserialize(@NonNull String source, @NonNull TagResolver resolver, @NonNull RenderOptions options) {
-        TagResolver effective = resolver;
-        Predicate<String> missingPredicate = options.missingTagPredicate();
-        if (missingPredicate != null) {
-            Tag replacement = options.missingTagReplacement();
-            TagResolver existing = resolver;
-            effective = LazyTagResolver.append(existing, new TagResolver() {
-                @Override
-                public @Nullable Tag resolve(@NonNull String name, @NonNull ArgumentQueue arguments, @NonNull Context ctx) {
-                    if (!missingPredicate.test(name) || existing.has(name)) return null;
-                    return replacement;
-                }
-
-                @Override
-                public boolean has(@NonNull String name) {
-                    return missingPredicate.test(name);
-                }
-            });
-        }
-
+        TagResolver effective = RenderOptionSupport.withMissingTagFallback(resolver, options);
         return fallbackMiniMessage.deserialize(source, effective);
     }
 

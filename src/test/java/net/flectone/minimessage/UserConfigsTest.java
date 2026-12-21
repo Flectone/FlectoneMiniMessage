@@ -1,6 +1,8 @@
 package net.flectone.minimessage;
 
 import net.flectone.minimessage.benchmark.UserConfigsBenchmark;
+import net.flectone.minimessage.internal.jit.JitTier;
+import net.flectone.minimessage.internal.jit.TemplateProfile;
 import net.flectone.minimessage.tag.LazyTagResolver;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
@@ -71,7 +73,7 @@ class UserConfigsTest {
             CompiledTemplate ct = fmmPulse.compile(pair[1]);
             TemplateProfile p = ct.profile();
             String tier = ct.jitRunner() != null ? ct.jitRunner().tier().name() : (p != null ? p.tier().name() : "COLD");
-            int ops = p != null ? p.totalOpCount() : ct.ops().size();
+            int ops = p != null ? p.totalOpCount() : ct.ast().ops().size();
             int traps = p != null ? p.trapCount() : 0;
             int recompiles = p != null ? p.recompileCount() : 0;
             int poison = p != null ? p.poisonMask() : 0;
@@ -146,7 +148,7 @@ class UserConfigsTest {
         });
         String langTmpl = "<hover:show_text:'<lang:<name>>'><lang:<name>></hover>";
         CompiledTemplate ctLang = fmm.compile(langTmpl);
-        for (int i = 0; i < TemplateJitCompiler.COMPILE_THRESHOLD + 5; i++) {
+        for (int i = 0; i < FlectoneMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
             assertParity("lang hot", () -> adv.deserialize(langTmpl, ppName), () -> fmm.deserialize(ctLang, ppName, RenderOptions.DEFAULT));
         }
         fmm.awaitJitIdle(5000);

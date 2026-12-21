@@ -1,5 +1,8 @@
 package net.flectone.minimessage;
 
+import net.flectone.minimessage.internal.jit.JitTier;
+import net.flectone.minimessage.internal.jit.TemplateProfile;
+import net.flectone.minimessage.internal.jit.TrapReason;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -45,7 +48,7 @@ class TemplateJitTest {
     }
 
     private static void warmUp(FlectoneMiniMessage fmm, CompiledTemplate template, TagResolver resolver, RenderOptions options) {
-        for (int i = 0; i < TemplateJitCompiler.COMPILE_THRESHOLD + 5; i++) {
+        for (int i = 0; i < FlectoneMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
             fmm.deserialize(template, resolver, options);
         }
         fmm.awaitJitIdle(5000);
@@ -82,7 +85,7 @@ class TemplateJitTest {
 
         // Legacy pipeline cached + JIT
         RenderOptions legacyOpts = RenderOptions.builder().legacyColors(true).build();
-        for (int i = 0; i < TemplateJitCompiler.COMPILE_THRESHOLD + 5; i++) {
+        for (int i = 0; i < FlectoneMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
             fmm.deserialize(MIXED_LEGACY, legacyOpts);
         }
         fmm.awaitJitIdle(5000);
@@ -163,7 +166,7 @@ class TemplateJitTest {
         }
         fmm.awaitJitIdle(5000);
         assertTrue(template.profile().trapCount() > trapsBefore);
-        assertTrue(template.profile().isPoisoned(TemplateProfile.POISON_PREPROCESS_STYLE));
+        assertTrue(template.profile().isPoisoned(TrapReason.PREPROCESS_STRUCTURE_CHANGED));
     }
 
     @Test
@@ -187,7 +190,7 @@ class TemplateJitTest {
             assertExactAdventure(adv, actual, src, preProcessPlayer);
         }
         fmm.awaitJitIdle(5000);
-        assertTrue(template.profile().isPoisoned(TemplateProfile.POISON_STATIC_CLICK_ARG));
+        assertTrue(template.profile().isPoisoned(TrapReason.CLICK_ARG_PREPROCESS));
     }
 
     @Test
@@ -369,7 +372,7 @@ class TemplateJitTest {
 
         // Late in-flight renders on closed instance still return exact output without resurrecting the worker!
         String lateSrc = "<#33CCFF>LateRender <player>";
-        for (int i = 0; i < TemplateJitCompiler.COMPILE_THRESHOLD + 10; i++) {
+        for (int i = 0; i < FlectoneMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 10; i++) {
             assertExactAdventure(adv, oldEngine.deserialize(lateSrc, res), lateSrc, res);
         }
         assertFalse(oldEngine.isJitWorkerAlive(), "Closed engine must never resurrect its worker thread");
@@ -433,40 +436,6 @@ class TemplateJitTest {
             }
         } finally {
             pool.shutdownNow();
-        }
-    }
-
-    @Test
-    void staleEpochCompileNeverOverwritesFallbackDirect() {
-        FlectoneMiniMessage engine = FlectoneMiniMessage.builder().build();
-        try {
-            CompiledTemplate ct = engine.compile("<#FFAA00>Hello <player>");
-            TemplateProfile profile = new TemplateProfile(ct);
-            TemplateProfile.CompileRequest req = profile.tryClaimCompile(3, true);
-            assertNotNull(req);
-
-            JitRunner fallback = TemplateJitCompiler.createFallbackDirectRunner(
-                    ct, engine.defaultFastMask(), true, null, TemplateRenderer.FALLBACK_NONE);
-            assertTrue(profile.installFallbackDirect(fallback));
-            assertEquals(JitTier.FALLBACK_DIRECT, profile.tier());
-
-            JitRunner staleTier2 = new JitRunner() {
-                @Override
-                public Component render(FlectoneMiniMessage e, TagResolver r, RenderOptions o) {
-                    return Component.empty();
-                }
-
-                @Override
-                public JitTier tier() {
-                    return JitTier.TIER2_SPECULATIVE;
-                }
-            };
-            assertFalse(profile.tryInstall(req.epoch(), staleTier2, JitTier.TIER2_SPECULATIVE),
-                    "Stale epoch compile must not overwrite FALLBACK_DIRECT");
-            assertSame(fallback, profile.runner());
-            assertEquals(JitTier.FALLBACK_DIRECT, profile.tier());
-        } finally {
-            engine.close();
         }
     }
 

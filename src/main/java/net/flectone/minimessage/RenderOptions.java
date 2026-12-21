@@ -40,26 +40,13 @@ public final class RenderOptions {
     /** Whether unclosed colorizer tags should emit virtual components so they survive round-trip serialization. */
     private final boolean preserveOpenColorTags;
 
-    boolean hasRenderHooks() {
-        return runCommandClickHandler != null
-                || missingTagPredicate != null
-                || ignoreStraySelfClosingTags
-                || preserveOpenColorTags;
-    }
-
-    int hooksMask() {
-        int mask = 0;
-        if (preserveOpenColorTags) mask |= 1;
-        if (runCommandClickHandler != null) mask |= 2;
-        if (missingTagPredicate != null) mask |= 4;
-        if (ignoreStraySelfClosingTags) mask |= 8;
-        return mask;
-    }
-
     /**
      * Builder for {@link RenderOptions}.
      */
-    public static class RenderOptionsBuilder {
+    public static final class RenderOptionsBuilder {
+
+        private RenderOptionsBuilder() {
+        }
 
         /**
          * Configures a custom replacement tag for unresolved tags matching {@code predicate}.

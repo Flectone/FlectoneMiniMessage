@@ -21,7 +21,7 @@ class JitMetricsTest {
 
     private static void warmAndAwait(FlectoneMiniMessage fmm, String source, TagResolver resolver, RenderOptions options) {
         CompiledTemplate ct = fmm.compile(source);
-        for (int i = 0; i < TemplateJitCompiler.COMPILE_THRESHOLD + 5; i++) {
+        for (int i = 0; i < FlectoneMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
             fmm.deserialize(ct, resolver, options);
         }
         fmm.awaitJitIdle(5000);

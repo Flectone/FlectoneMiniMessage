@@ -38,62 +38,17 @@ public interface TemplateCache {
      * @return a disabled cache instance
      */
     static @NonNull TemplateCache none() {
-        return NoopCache.INSTANCE;
+        return TemplateCaches.none();
     }
 
     /**
-     * Creates a lightweight thread-safe cache backed by a bounded {@link ConcurrentHashMap}.
+     * Creates a lightweight thread-safe cache backed by a bounded {@link java.util.concurrent.ConcurrentHashMap}.
      *
      * @param maxSize maximum number of entries before clearing; non-positive values return {@link #none()}
      * @return a bounded template cache
      */
     static @NonNull TemplateCache bounded(int maxSize) {
-        if (maxSize <= 0) return none();
-        return new BoundedMapCache(maxSize);
-    }
-
-    final class NoopCache implements TemplateCache {
-
-        private static final NoopCache INSTANCE = new NoopCache();
-
-        @Override
-        public @Nullable CompiledTemplate getIfPresent(@NonNull String key) {
-            return null;
-        }
-
-        @Override
-        public void put(@NonNull String key, @NonNull CompiledTemplate value) {
-        }
-
-        @Override
-        public void invalidateAll() {
-        }
-
-    }
-
-    final class BoundedMapCache implements TemplateCache {
-
-        private final BoundedCache<String, CompiledTemplate> cache;
-
-        private BoundedMapCache(int maxSize) {
-            this.cache = new BoundedCache<>(maxSize, 256);
-        }
-
-        @Override
-        public @Nullable CompiledTemplate getIfPresent(@NonNull String key) {
-            return cache.get(key);
-        }
-
-        @Override
-        public void put(@NonNull String key, @NonNull CompiledTemplate value) {
-            cache.put(key, value);
-        }
-
-        @Override
-        public void invalidateAll() {
-            cache.clear();
-        }
-
+        return TemplateCaches.bounded(maxSize);
     }
 
 }
