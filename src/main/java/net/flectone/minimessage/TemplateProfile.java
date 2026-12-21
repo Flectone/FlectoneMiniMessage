@@ -248,6 +248,18 @@ final class TemplateProfile {
         template.jitRunner = runner;
     }
 
+    synchronized void installFallbackDirect(@NonNull FlectoneMiniMessage engine,
+                                            int fastMask,
+                                            @NonNull JitRunner runner) {
+        if (template.jitRunner != null || isPoisoned(POISON_FALLBACK_DIRECT)) {
+            return;
+        }
+        this.fallbackEngine = engine;
+        this.fallbackFastMask = fastMask;
+        this.tier = JitTier.FALLBACK_DIRECT;
+        template.jitRunner = runner;
+    }
+
     synchronized void deoptimizeToConservative(@NonNull FlectoneMiniMessage engine) {
         JitRunner conservative = conservativeRunner;
         if (conservative != null && tier == JitTier.TIER2_SPECULATIVE) {
@@ -281,18 +293,40 @@ final class TemplateProfile {
         static final byte KIND_FLEX_CONTAINER = 10;
         static final byte KIND_POLY = 11;
 
-        byte kind;
-        @Nullable String expectedPreProcessValue;
-        @Nullable Style expectedPreProcessStyle;
-        @Nullable GradientTag expectedPreProcessGradient;
-        boolean clickArgHadPreProcess;
-        boolean standardTagWasShadowed;
+        record SiteState(byte kind,
+                         @Nullable String expectedPreProcessValue,
+                         @Nullable Style expectedPreProcessStyle,
+                         @Nullable GradientTag expectedPreProcessGradient) {
+            static final SiteState NONE = new SiteState(KIND_NONE, null, null, null);
+            static final SiteState STANDARD = new SiteState(KIND_STANDARD, null, null, null);
+            static final SiteState INSERTING_LEAF = new SiteState(KIND_INSERTING_LEAF, null, null, null);
+            static final SiteState INSERTING_CONTAINER = new SiteState(KIND_INSERTING_CONTAINER, null, null, null);
+            static final SiteState PREPROCESS_PLAIN = new SiteState(KIND_PREPROCESS_PLAIN, null, null, null);
+            static final SiteState PREPROCESS_VAR_FRAME = new SiteState(KIND_PREPROCESS_VAR_FRAME, null, null, null);
+            static final SiteState UNRESOLVED = new SiteState(KIND_UNRESOLVED, null, null, null);
+            static final SiteState FLEX_LEAF = new SiteState(KIND_FLEX_LEAF, null, null, null);
+            static final SiteState FLEX_CONTAINER = new SiteState(KIND_FLEX_CONTAINER, null, null, null);
+            static final SiteState POLY = new SiteState(KIND_POLY, null, null, null);
+        }
+
+        private volatile @NonNull SiteState state = SiteState.NONE;
+        volatile boolean clickArgHadPreProcess;
+        volatile boolean standardTagWasShadowed;
+
+        @NonNull SiteState snapshot() {
+            return state;
+        }
 
         void recordStandard() {
-            if (kind == KIND_NONE) {
-                kind = KIND_STANDARD;
-            } else if (kind != KIND_STANDARD) {
-                kind = KIND_POLY;
+            SiteState cur = this.state;
+            if (cur.kind == KIND_STANDARD || cur.kind == KIND_POLY) return;
+            synchronized (this) {
+                cur = this.state;
+                if (cur.kind == KIND_NONE) {
+                    this.state = SiteState.STANDARD;
+                } else if (cur.kind != KIND_STANDARD) {
+                    this.state = SiteState.POLY;
+                }
             }
         }
 
@@ -301,91 +335,122 @@ final class TemplateProfile {
         }
 
         void recordInsertingLeaf() {
-            switch (kind) {
-                case KIND_NONE, KIND_INSERTING_LEAF -> kind = KIND_INSERTING_LEAF;
-                case KIND_PREPROCESS_PLAIN, KIND_UNRESOLVED, KIND_FLEX_LEAF -> kind = KIND_FLEX_LEAF;
-                case KIND_INSERTING_CONTAINER, KIND_FLEX_CONTAINER -> kind = KIND_FLEX_CONTAINER;
-                default -> kind = KIND_POLY;
+            SiteState cur = this.state;
+            if (cur.kind == KIND_INSERTING_LEAF || cur.kind == KIND_FLEX_LEAF || cur.kind == KIND_FLEX_CONTAINER || cur.kind == KIND_POLY) {
+                return;
+            }
+            synchronized (this) {
+                this.state = switch (this.state.kind) {
+                    case KIND_NONE, KIND_INSERTING_LEAF -> SiteState.INSERTING_LEAF;
+                    case KIND_PREPROCESS_PLAIN, KIND_UNRESOLVED, KIND_FLEX_LEAF -> SiteState.FLEX_LEAF;
+                    case KIND_INSERTING_CONTAINER, KIND_FLEX_CONTAINER -> SiteState.FLEX_CONTAINER;
+                    default -> SiteState.POLY;
+                };
             }
         }
 
         void recordInsertingContainer() {
-            switch (kind) {
-                case KIND_NONE, KIND_INSERTING_CONTAINER -> kind = KIND_INSERTING_CONTAINER;
-                case KIND_INSERTING_LEAF, KIND_UNRESOLVED, KIND_FLEX_LEAF, KIND_FLEX_CONTAINER -> kind = KIND_FLEX_CONTAINER;
-                default -> kind = KIND_POLY;
+            SiteState cur = this.state;
+            if (cur.kind == KIND_INSERTING_CONTAINER || cur.kind == KIND_FLEX_CONTAINER || cur.kind == KIND_POLY) {
+                return;
+            }
+            synchronized (this) {
+                this.state = switch (this.state.kind) {
+                    case KIND_NONE, KIND_INSERTING_CONTAINER -> SiteState.INSERTING_CONTAINER;
+                    case KIND_INSERTING_LEAF, KIND_UNRESOLVED, KIND_FLEX_LEAF, KIND_FLEX_CONTAINER -> SiteState.FLEX_CONTAINER;
+                    default -> SiteState.POLY;
+                };
             }
         }
 
         void recordPreProcessPlain() {
-            switch (kind) {
-                case KIND_NONE, KIND_PREPROCESS_PLAIN -> kind = KIND_PREPROCESS_PLAIN;
-                case KIND_INSERTING_LEAF, KIND_UNRESOLVED, KIND_FLEX_LEAF -> kind = KIND_FLEX_LEAF;
-                default -> kind = KIND_POLY;
+            SiteState cur = this.state;
+            if (cur.kind == KIND_PREPROCESS_PLAIN || cur.kind == KIND_FLEX_LEAF || cur.kind == KIND_POLY) {
+                return;
+            }
+            synchronized (this) {
+                this.state = switch (this.state.kind) {
+                    case KIND_NONE, KIND_PREPROCESS_PLAIN -> SiteState.PREPROCESS_PLAIN;
+                    case KIND_INSERTING_LEAF, KIND_UNRESOLVED, KIND_FLEX_LEAF -> SiteState.FLEX_LEAF;
+                    default -> SiteState.POLY;
+                };
             }
         }
 
         void recordPreProcessStyle(@NonNull String value, @NonNull Style style) {
-            if (kind == KIND_NONE) {
-                kind = KIND_PREPROCESS_CONST_STYLE;
-                expectedPreProcessValue = value;
-                expectedPreProcessStyle = style;
-            } else if (kind == KIND_PREPROCESS_CONST_STYLE) {
-                if (!value.equals(expectedPreProcessValue)) {
-                    promoteToVarFrame();
+            SiteState cur = this.state;
+            if (cur.kind == KIND_PREPROCESS_VAR_FRAME || cur.kind == KIND_POLY) return;
+            if (cur.kind == KIND_PREPROCESS_CONST_STYLE && value.equals(cur.expectedPreProcessValue)) return;
+            synchronized (this) {
+                cur = this.state;
+                if (cur.kind == KIND_NONE) {
+                    this.state = new SiteState(KIND_PREPROCESS_CONST_STYLE, value, style, null);
+                } else if (cur.kind == KIND_PREPROCESS_CONST_STYLE) {
+                    if (!value.equals(cur.expectedPreProcessValue)) {
+                        this.state = SiteState.PREPROCESS_VAR_FRAME;
+                    }
+                } else if (cur.kind == KIND_PREPROCESS_CONST_GRADIENT || cur.kind == KIND_PREPROCESS_VAR_FRAME) {
+                    this.state = SiteState.PREPROCESS_VAR_FRAME;
+                } else {
+                    this.state = SiteState.POLY;
                 }
-            } else if (kind == KIND_PREPROCESS_CONST_GRADIENT || kind == KIND_PREPROCESS_VAR_FRAME) {
-                promoteToVarFrame();
-            } else {
-                kind = KIND_POLY;
             }
         }
 
         void recordPreProcessGradient(@NonNull String value, @NonNull GradientTag gradient) {
-            if (kind == KIND_NONE) {
-                kind = KIND_PREPROCESS_CONST_GRADIENT;
-                expectedPreProcessValue = value;
-                expectedPreProcessGradient = gradient;
-            } else if (kind == KIND_PREPROCESS_CONST_GRADIENT) {
-                if (!value.equals(expectedPreProcessValue)) {
-                    promoteToVarFrame();
+            SiteState cur = this.state;
+            if (cur.kind == KIND_PREPROCESS_VAR_FRAME || cur.kind == KIND_POLY) return;
+            if (cur.kind == KIND_PREPROCESS_CONST_GRADIENT && value.equals(cur.expectedPreProcessValue)) return;
+            synchronized (this) {
+                cur = this.state;
+                if (cur.kind == KIND_NONE) {
+                    this.state = new SiteState(KIND_PREPROCESS_CONST_GRADIENT, value, null, gradient);
+                } else if (cur.kind == KIND_PREPROCESS_CONST_GRADIENT) {
+                    if (!value.equals(cur.expectedPreProcessValue)) {
+                        this.state = SiteState.PREPROCESS_VAR_FRAME;
+                    }
+                } else if (cur.kind == KIND_PREPROCESS_CONST_STYLE || cur.kind == KIND_PREPROCESS_VAR_FRAME) {
+                    this.state = SiteState.PREPROCESS_VAR_FRAME;
+                } else {
+                    this.state = SiteState.POLY;
                 }
-            } else if (kind == KIND_PREPROCESS_CONST_STYLE || kind == KIND_PREPROCESS_VAR_FRAME) {
-                promoteToVarFrame();
-            } else {
-                kind = KIND_POLY;
             }
         }
 
         void recordPreProcessVarFrame() {
-            if (kind == KIND_NONE
-                    || kind == KIND_PREPROCESS_CONST_STYLE
-                    || kind == KIND_PREPROCESS_CONST_GRADIENT
-                    || kind == KIND_PREPROCESS_VAR_FRAME) {
-                promoteToVarFrame();
-            } else {
-                kind = KIND_POLY;
+            SiteState cur = this.state;
+            if (cur.kind == KIND_PREPROCESS_VAR_FRAME || cur.kind == KIND_POLY) return;
+            synchronized (this) {
+                byte k = this.state.kind;
+                if (k == KIND_NONE
+                        || k == KIND_PREPROCESS_CONST_STYLE
+                        || k == KIND_PREPROCESS_CONST_GRADIENT
+                        || k == KIND_PREPROCESS_VAR_FRAME) {
+                    this.state = SiteState.PREPROCESS_VAR_FRAME;
+                } else {
+                    this.state = SiteState.POLY;
+                }
             }
         }
 
-        private void promoteToVarFrame() {
-            kind = KIND_PREPROCESS_VAR_FRAME;
-            expectedPreProcessValue = null;
-            expectedPreProcessStyle = null;
-            expectedPreProcessGradient = null;
-        }
-
         void recordUnresolved() {
-            switch (kind) {
-                case KIND_NONE, KIND_UNRESOLVED -> kind = KIND_UNRESOLVED;
-                case KIND_INSERTING_LEAF, KIND_PREPROCESS_PLAIN, KIND_FLEX_LEAF -> kind = KIND_FLEX_LEAF;
-                case KIND_INSERTING_CONTAINER, KIND_FLEX_CONTAINER -> kind = KIND_FLEX_CONTAINER;
-                default -> kind = KIND_POLY;
+            SiteState cur = this.state;
+            if (cur.kind == KIND_UNRESOLVED || cur.kind == KIND_FLEX_LEAF || cur.kind == KIND_FLEX_CONTAINER || cur.kind == KIND_POLY) {
+                return;
+            }
+            synchronized (this) {
+                this.state = switch (this.state.kind) {
+                    case KIND_NONE, KIND_UNRESOLVED -> SiteState.UNRESOLVED;
+                    case KIND_INSERTING_LEAF, KIND_PREPROCESS_PLAIN, KIND_FLEX_LEAF -> SiteState.FLEX_LEAF;
+                    case KIND_INSERTING_CONTAINER, KIND_FLEX_CONTAINER -> SiteState.FLEX_CONTAINER;
+                    default -> SiteState.POLY;
+                };
             }
         }
 
         void recordPoly() {
-            kind = KIND_POLY;
+            if (this.state.kind == KIND_POLY) return;
+            this.state = SiteState.POLY;
         }
 
         void recordClickArgPreProcessed() {

@@ -74,7 +74,7 @@ public final class CompiledTemplate {
     final @NonNull String source;
     final @Nullable Component plainComponent;
     final @NonNull List<TemplateOp> ops;
-    private @Nullable Set<String> presentTags;
+    private volatile @Nullable Set<String> presentTags;
 
     int hits;
     volatile @Nullable TemplateProfile profile;
@@ -218,8 +218,8 @@ public final class CompiledTemplate {
         final @Nullable StandardTag standardTag;
         final @Nullable CompiledTag compiled;
         int siteIndex = -1;
-        private @Nullable List<Tag.Argument> staticArgs;
-        private @Nullable String @Nullable [] singleDynamicArgTagNames;
+        private volatile @Nullable List<Tag.Argument> staticArgs;
+        private volatile @Nullable String @Nullable [] singleDynamicArgTagNames;
 
         OpenTagOp(@NonNull String raw,
                   @NonNull String name,

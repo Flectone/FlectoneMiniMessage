@@ -11,9 +11,16 @@ import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.kyori.adventure.text.minimessage.tag.standard.StandardTags;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -288,6 +295,80 @@ class TemplateJitTest {
         // Passing the same compiled template to an engine with empty defaultTags MUST trap and NOT return styled result!
         Component emptyResult = emptyEngine.deserialize(template, TagResolver.empty(), RenderOptions.DEFAULT);
         assertExactAdventure(advEmpty, emptyResult, STYLED_CHAT, TagResolver.empty());
+    }
+
+    @Test
+    void concurrentMultiThreadedProfilingCompilationAndTrappingIsSafe() throws Exception {
+        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().build();
+        MiniMessage adv = MiniMessage.miniMessage();
+        CompiledTemplate template = fmm.compile(COMPLEX_CHAT);
+
+        TagResolver[] resolvers = {
+                TagResolver.builder()
+                        .resolver(TagResolver.resolver("fcolor", (a, c) -> Tag.preProcessParsed(a.hasNext() && a.pop().value().equals("1") ? "<#A6D8FF>" : "<#E6F2FF>")))
+                        .resolver(Placeholder.unparsed("player", "Alex"))
+                        .resolver(Placeholder.unparsed("message", "Hello thread 1"))
+                        .build(),
+                TagResolver.builder()
+                        .resolver(TagResolver.resolver("fcolor", (a, c) -> Tag.preProcessParsed(a.hasNext() && a.pop().value().equals("1") ? "<#FF5555>" : "<#FFAAAA>")))
+                        .resolver(Placeholder.unparsed("player", "Steve"))
+                        .resolver(Placeholder.unparsed("message", "Hello thread 2"))
+                        .build(),
+                TagResolver.builder()
+                        .resolver(TagResolver.resolver("fcolor", (a, c) -> Tag.preProcessParsed("<gradient:#00FF88:#0088FF>")))
+                        .resolver(Placeholder.unparsed("player", "Notch"))
+                        .resolver(Placeholder.unparsed("message", "Gradient theme"))
+                        .build()
+        };
+
+        int threads = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Callable<Void>> tasks = new ArrayList<>(threads);
+            for (int t = 0; t < threads; t++) {
+                int tid = t;
+                tasks.add(() -> {
+                    for (int i = 0; i < 150; i++) {
+                        TagResolver res = resolvers[(tid + i) % resolvers.length];
+                        Component actual = fmm.deserialize(template, res, RenderOptions.DEFAULT);
+                        assertExactAdventure(adv, actual, COMPLEX_CHAT, res);
+                    }
+                    return null;
+                });
+            }
+            for (Future<Void> f : pool.invokeAll(tasks)) {
+                f.get();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        TemplateJitCompiler.awaitIdle(5000);
+        assertNotNull(template.jitRunner, "Concurrent hot template should promote cleanly without skipping threshold");
+    }
+
+    @Test
+    void shutdownJitStopsWorkerCleanlyAndRestartsLazilyOnDemand() {
+        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().build();
+        MiniMessage adv = MiniMessage.miniMessage();
+
+        String src1 = "<#11AAFF>ReloadTest1 <player>";
+        TagResolver res = Placeholder.unparsed("player", "Tester");
+        CompiledTemplate t1 = fmm.compile(src1);
+        warmUp(fmm, t1, res, RenderOptions.DEFAULT);
+        assertNotNull(t1.jitRunner);
+        assertTrue(TemplateJitCompiler.isWorkerAlive());
+
+        FlectoneMiniMessage.shutdownJit();
+        assertFalse(TemplateJitCompiler.isWorkerAlive(), "Worker thread must stop cleanly on shutdownJit()");
+
+        // Subsequent compilation must lazily spin up a new worker and succeed
+        String src2 = "<#22BBFF>ReloadTest2 <player>";
+        CompiledTemplate t2 = fmm.compile(src2);
+        warmUp(fmm, t2, res, RenderOptions.DEFAULT);
+        assertNotNull(t2.jitRunner);
+        assertEquals(JitTier.TIER2_SPECULATIVE, t2.jitRunner.tier());
+        assertExactAdventure(adv, fmm.deserialize(t2, res, RenderOptions.DEFAULT), src2, res);
     }
 
 }

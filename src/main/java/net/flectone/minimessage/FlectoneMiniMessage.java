@@ -32,6 +32,7 @@ public final class FlectoneMiniMessage {
     private static final String CONTEXT_TAG = "__flectone_minimessage_context__";
     private static final int MAX_LEGACY_CACHE_SIZE = 4096;
     private static final FlectoneMiniMessage INSTANCE = builder().build();
+    private static final ThreadLocal<ResolverSlot> RESOLVER_SLOT = ThreadLocal.withInitial(ResolverSlot::new);
 
     private final MiniMessage fallbackMiniMessage;
     private final MiniMessage serializerMiniMessage;
@@ -45,7 +46,6 @@ public final class FlectoneMiniMessage {
     private final RenderOptions defaultOptions;
     private final Context context;
     private final Function<String, CompiledTemplate> compiler = this::compile;
-    private final ThreadLocal<ResolverSlot> resolverSlot = ThreadLocal.withInitial(ResolverSlot::new);
     private final Set<String> knownDefaultModifyingTags = ConcurrentHashMap.newKeySet(4);
     private volatile String @NonNull [] knownModifyingPrefixes = new String[0];
 
@@ -289,7 +289,7 @@ public final class FlectoneMiniMessage {
                 collectProfile = true;
                 profile.recordOptions(options);
                 int inv = ++profile.invocations;
-                if (inv == TemplateJitCompiler.COMPILE_THRESHOLD && !profile.compileInFlight) {
+                if (inv >= TemplateJitCompiler.COMPILE_THRESHOLD && !profile.compileInFlight) {
                     TemplateJitCompiler.enqueueCompile(this, template, profile, true);
                 }
             }
@@ -298,7 +298,7 @@ public final class FlectoneMiniMessage {
         TagResolver effectiveResolver = combineWithDefaultTags(resolver);
         int fastMask = StandardTagIndex.fastStandardTagsMask(defaultTags, resolver);
 
-        ResolverSlot slot = resolverSlot.get();
+        ResolverSlot slot = RESOLVER_SLOT.get();
         TagResolver prevBase = slot.base;
         TagResolver prevExtra = slot.extra;
         slot.base = defaultTags;
@@ -345,11 +345,10 @@ public final class FlectoneMiniMessage {
                 && !profile.isPoisoned(TemplateProfile.POISON_FALLBACK_DIRECT)
                 && template.jitRunner == null
                 && ++profile.fallbackHits >= TemplateJitCompiler.FALLBACK_DIRECT_THRESHOLD) {
-            profile.fallbackEngine = this;
-            profile.fallbackFastMask = defaultFastMask;
-            profile.tier = JitTier.FALLBACK_DIRECT;
-            template.jitRunner = TemplateJitCompiler.createFallbackDirectRunner(
-                    this, template, defaultFastMask, emptyExtraDirect, triggerOp, triggerKind);
+            profile.installFallbackDirect(
+                    this, defaultFastMask,
+                    TemplateJitCompiler.createFallbackDirectRunner(
+                            this, template, defaultFastMask, emptyExtraDirect, triggerOp, triggerKind));
         }
 
         return fallbackDeserialize(template.source(), effectiveResolver, options);
@@ -399,6 +398,17 @@ public final class FlectoneMiniMessage {
         }
     }
 
+    /**
+     * Stops the background JIT compiler thread and drains pending compilation tasks.
+     *
+     * <p>Plugins that support hot-reloading can invoke this method during {@code onDisable()}
+     * so no background threads remain attached to the plugin's classloader. If rendering resumes
+     * afterwards, a new worker thread is started lazily on demand.</p>
+     */
+    public static void shutdownJit() {
+        TemplateJitCompiler.shutdown();
+    }
+
     // ---- Package-private accessors for JIT runtime & compiler ----
 
     @NonNull TagResolver defaultTags() {
@@ -418,7 +428,7 @@ public final class FlectoneMiniMessage {
     }
 
     @NonNull ResolverSlot resolverSlot() {
-        return resolverSlot.get();
+        return RESOLVER_SLOT.get();
     }
 
     @NonNull String resolvePreProcessString(@NonNull String raw, @NonNull TagResolver extraResolver) {
@@ -507,12 +517,12 @@ public final class FlectoneMiniMessage {
         TagResolver delegated = new TagResolver() {
             @Override
             public @Nullable Tag resolve(@NonNull String name, @NonNull ArgumentQueue arguments, @NonNull Context ctx) throws ParsingException {
-                return resolverSlot.get().resolve(name, arguments, ctx);
+                return RESOLVER_SLOT.get().resolve(name, arguments, ctx);
             }
 
             @Override
             public boolean has(@NonNull String name) {
-                return resolverSlot.get().has(name);
+                return RESOLVER_SLOT.get().has(name);
             }
         };
 

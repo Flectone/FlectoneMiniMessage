@@ -36,7 +36,9 @@ import org.jspecify.annotations.Nullable;
 import java.io.StringReader;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.lang.ref.Cleaner;
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -46,8 +48,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
@@ -67,25 +71,31 @@ final class TemplateJitCompiler {
     static final int MAX_COMPILED_RAW_OPS = 256;
     static final int MAX_CLASSFILE_BYTES = 24_000;
     static final int MAX_ACTIVE_JIT_CLASSES = 512;
+    private static final long WORKER_IDLE_TIMEOUT_SECONDS = 30L;
+
+    // Runtime-resolved package and type names (100% ShadowJar relocation-safe)
+    private static final String THIS_PACKAGE = TemplateJitCompiler.class.getPackageName();
+    private static final String TYPE_COMPONENT = Component.class.getName();
+    private static final String TYPE_STYLE = Style.class.getName();
+    private static final String TYPE_TEXT_COLOR = TextColor.class.getName();
+    private static final String TYPE_TEXT_COLOR_ARRAY = TextColor.class.getName() + "[]";
+    private static final String TYPE_TAG = Tag.class.getName();
+    private static final String TYPE_TAG_ARGUMENT = Tag.Argument.class.getCanonicalName();
+    private static final String TYPE_TAG_RESOLVER = TagResolver.class.getName();
+    private static final String TYPE_STANDARD_TAG_ARRAY = StandardTag.class.getName() + "[]";
+    private static final String TYPE_OPEN_TAG_OP = OpenTagOp.class.getCanonicalName();
 
     private static final AtomicLong CLASS_SEQ = new AtomicLong(1);
     private static final AtomicInteger ACTIVE_JIT_CLASSES = new AtomicInteger(0);
-    private static final Cleaner CLEANER = Cleaner.create();
+    private static final ReferenceQueue<JitRunner> RETIRED_RUNNERS = new ReferenceQueue<>();
+    private static final Set<WeakReference<JitRunner>> LIVE_REFS = ConcurrentHashMap.newKeySet();
     private static final BlockingQueue<CompileTask> COMPILE_QUEUE = new ArrayBlockingQueue<>(64);
+    private static final AtomicBoolean WORKER_RUNNING = new AtomicBoolean(false);
+    private static volatile @Nullable Thread workerThread;
     private static final ClassLoaderIClassLoader SHARED_ICLASS_LOADER =
             new ClassLoaderIClassLoader(TemplateJitCompiler.class.getClassLoader());
     private static final MethodHandles.Lookup PACKAGE_LOOKUP = MethodHandles.lookup();
     private static final MethodType NO_ARG_CTOR = MethodType.methodType(void.class);
-
-    static {
-        Thread worker = Thread.ofPlatform()
-                .daemon(true)
-                .name("flectone-mm-jit")
-                .start(TemplateJitCompiler::workerLoop);
-        worker.setUncaughtExceptionHandler((t, e) -> {
-            // Never propagate background JIT errors
-        });
-    }
 
     private TemplateJitCompiler() {
     }
@@ -97,6 +107,56 @@ final class TemplateJitCompiler {
                                @Nullable CountDownLatch barrier) {
     }
 
+    private static void drainRetiredRunners() {
+        Reference<? extends JitRunner> ref;
+        while ((ref = RETIRED_RUNNERS.poll()) != null) {
+            if (LIVE_REFS.remove(ref)) {
+                ACTIVE_JIT_CLASSES.decrementAndGet();
+            }
+        }
+    }
+
+    private static void ensureWorkerStarted() {
+        if (WORKER_RUNNING.compareAndSet(false, true)) {
+            Thread worker = Thread.ofPlatform()
+                    .daemon(true)
+                    .name("flectone-mm-jit")
+                    .unstarted(TemplateJitCompiler::workerLoop);
+            worker.setUncaughtExceptionHandler((t, e) -> {
+                // Never propagate background JIT errors
+            });
+            workerThread = worker;
+            worker.start();
+        }
+    }
+
+    static boolean isWorkerAlive() {
+        Thread t = workerThread;
+        return t != null && t.isAlive();
+    }
+
+    static void shutdown() {
+        CompileTask task;
+        while ((task = COMPILE_QUEUE.poll()) != null) {
+            if (task.barrier != null) {
+                task.barrier.countDown();
+            }
+            if (task.profile != null) {
+                task.profile.compileInFlight = false;
+            }
+        }
+        Thread worker = workerThread;
+        if (worker != null) {
+            worker.interrupt();
+            try {
+                worker.join(2000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        drainRetiredRunners();
+    }
+
     static void enqueueCompile(@NonNull FlectoneMiniMessage engine,
                                @NonNull CompiledTemplate template,
                                @NonNull TemplateProfile profile,
@@ -105,6 +165,7 @@ final class TemplateJitCompiler {
             profile.finishCompile(null, JitTier.DEOPT_PERMANENT);
             return;
         }
+        drainRetiredRunners();
         if (ACTIVE_JIT_CLASSES.get() >= MAX_ACTIVE_JIT_CLASSES) {
             return;
         }
@@ -113,12 +174,18 @@ final class TemplateJitCompiler {
         }
         if (!COMPILE_QUEUE.offer(new CompileTask(engine, template, profile, speculative, null))) {
             profile.compileInFlight = false;
+            return;
         }
+        ensureWorkerStarted();
     }
 
     static void awaitIdle(long timeoutMs) {
+        if (!WORKER_RUNNING.get() && COMPILE_QUEUE.isEmpty()) {
+            return;
+        }
         CountDownLatch latch = new CountDownLatch(1);
         if (COMPILE_QUEUE.offer(new CompileTask(null, null, null, false, latch))) {
+            ensureWorkerStarted();
             try {
                 latch.await(timeoutMs, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
@@ -128,18 +195,38 @@ final class TemplateJitCompiler {
     }
 
     private static void workerLoop() {
-        while (true) {
-            try {
-                CompileTask task = COMPILE_QUEUE.take();
-                if (task.barrier != null) {
-                    task.barrier.countDown();
-                    continue;
+        try {
+            while (true) {
+                CompileTask task;
+                try {
+                    task = COMPILE_QUEUE.poll(WORKER_IDLE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    break;
                 }
-                if (task.engine != null && task.template != null && task.profile != null) {
-                    compileAndInstall(task.engine, task.template, task.profile, task.speculative);
+                if (task == null) {
+                    WORKER_RUNNING.set(false);
+                    if (!COMPILE_QUEUE.isEmpty() && WORKER_RUNNING.compareAndSet(false, true)) {
+                        continue;
+                    }
+                    return;
                 }
-            } catch (Throwable ignored) {
-                // Keep background compiler alive regardless of any single template failure
+                try {
+                    if (task.barrier != null) {
+                        task.barrier.countDown();
+                        continue;
+                    }
+                    if (task.engine != null && task.template != null && task.profile != null) {
+                        compileAndInstall(task.engine, task.template, task.profile, task.speculative);
+                    }
+                } catch (Throwable ignored) {
+                    // Keep background compiler alive regardless of any single template failure
+                }
+            }
+        } finally {
+            workerThread = null;
+            WORKER_RUNNING.set(false);
+            if (!COMPILE_QUEUE.isEmpty() && !Thread.currentThread().isInterrupted()) {
+                ensureWorkerStarted();
             }
         }
     }
@@ -212,16 +299,16 @@ final class TemplateJitCompiler {
 
         String className = "JitStatic$" + CLASS_SEQ.getAndIncrement();
         ConstPool pool = new ConstPool();
-        int kResult = pool.add("net.kyori.adventure.text.Component", prebuilt);
+        int kResult = pool.add(TYPE_COMPONENT, prebuilt);
         int kTmpl = pool.add("CompiledTemplate", template);
         int kProf = pool.add("TemplateProfile", profile);
         int kStdNames = pool.add("String[]", profile.requiredStandardNames);
-        int kStdTags = pool.add("net.flectone.minimessage.tag.StandardTag[]", profile.requiredStandardTags);
+        int kStdTags = pool.add(TYPE_STANDARD_TAG_ARRAY, profile.requiredStandardTags);
 
         StringBuilder src = new StringBuilder(640);
-        src.append("package net.flectone.minimessage;\n");
-        src.append("import net.kyori.adventure.text.Component;\n");
-        src.append("import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;\n");
+        src.append("package ").append(THIS_PACKAGE).append(";\n");
+        src.append("import ").append(TYPE_COMPONENT).append(";\n");
+        src.append("import ").append(TYPE_TAG_RESOLVER).append(";\n");
         src.append("import java.lang.invoke.MethodHandles;\n");
         src.append("public final class ").append(className).append(" implements JitRunner {\n");
         pool.emitDeclarations(src);
@@ -282,19 +369,19 @@ final class TemplateJitCompiler {
         }
 
         int kStdNames = reqNames.length > 0 ? pool.add("String[]", reqNames) : -1;
-        int kStdTags = reqTags.length > 0 ? pool.add("net.flectone.minimessage.tag.StandardTag[]", reqTags) : -1;
+        int kStdTags = reqTags.length > 0 ? pool.add(TYPE_STANDARD_TAG_ARRAY, reqTags) : -1;
 
         StringBuilder body = new StringBuilder(1024);
         CodeEmitter emitter = new CodeEmitter(pool, body, kTmpl);
         String resultVar = emitter.emitNode(root);
 
         StringBuilder src = new StringBuilder(body.length() + 1024);
-        src.append("package net.flectone.minimessage;\n");
-        src.append("import net.kyori.adventure.text.Component;\n");
-        src.append("import net.kyori.adventure.text.format.Style;\n");
-        src.append("import net.kyori.adventure.text.format.TextColor;\n");
-        src.append("import net.kyori.adventure.text.minimessage.tag.Tag;\n");
-        src.append("import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;\n");
+        src.append("package ").append(THIS_PACKAGE).append(";\n");
+        src.append("import ").append(TYPE_COMPONENT).append(";\n");
+        src.append("import ").append(TYPE_STYLE).append(";\n");
+        src.append("import ").append(TYPE_TEXT_COLOR).append(";\n");
+        src.append("import ").append(TYPE_TAG).append(";\n");
+        src.append("import ").append(TYPE_TAG_RESOLVER).append(";\n");
         src.append("import java.lang.invoke.MethodHandles;\n");
         src.append("import java.util.List;\n");
         src.append("import java.util.function.Function;\n");
@@ -388,14 +475,15 @@ final class TemplateJitCompiler {
     }
 
     private static @Nullable JitRunner defineHiddenRunner(@NonNull String source, Object @NonNull [] classData) throws Throwable {
+        drainRetiredRunners();
         byte[] bytecode = compileJavaSourceWithJanino(source);
         if (bytecode.length > MAX_CLASSFILE_BYTES) {
             return null;
         }
         MethodHandles.Lookup hidden = PACKAGE_LOOKUP.defineHiddenClassWithClassData(bytecode, classData, true);
         JitRunner runner = (JitRunner) hidden.findConstructor(hidden.lookupClass(), NO_ARG_CTOR).invoke();
+        LIVE_REFS.add(new WeakReference<>(runner, RETIRED_RUNNERS));
         ACTIVE_JIT_CLASSES.incrementAndGet();
-        CLEANER.register(runner, ACTIVE_JIT_CLASSES::decrementAndGet);
         return runner;
     }
 
@@ -695,9 +783,10 @@ final class TemplateJitCompiler {
                                             @NonNull TemplateProfile profile,
                                             boolean speculative) {
             TagSiteProfile site = profile.site(open.siteIndex);
+            TagSiteProfile.SiteState snap = site != null ? site.snapshot() : null;
 
             if (open.standardTag != null && open.compiled != null) {
-                if (site != null && site.kind != TagSiteProfile.KIND_NONE && site.kind != TagSiteProfile.KIND_STANDARD) {
+                if (snap != null && snap.kind() != TagSiteProfile.KIND_NONE && snap.kind() != TagSiteProfile.KIND_STANDARD) {
                     // Special case: Bedrock shadows <gradient> (standardTagWasShadowed)
                     if (!(open.standardTag == StandardTag.GRADIENT && site.standardTagWasShadowed)) {
                         return false;
@@ -812,11 +901,11 @@ final class TemplateJitCompiler {
             }
 
             // Custom / non-precompiled tag: rely on runtime site profile
-            if (site == null) {
+            if (snap == null) {
                 return false;
             }
 
-            if (site.kind == TagSiteProfile.KIND_INSERTING_LEAF) {
+            if (snap.kind() == TagSiteProfile.KIND_INSERTING_LEAF) {
                 stack.getLast().flushText();
                 if (speculative && !profile.isPoisoned(TemplateProfile.POISON_TAG_SPECULATION)) {
                     stack.getLast().children.add(new IrInsertingLeaf(open));
@@ -827,7 +916,7 @@ final class TemplateJitCompiler {
                 return true;
             }
 
-            if (site.kind == TagSiteProfile.KIND_PREPROCESS_PLAIN) {
+            if (snap.kind() == TagSiteProfile.KIND_PREPROCESS_PLAIN) {
                 if (hasUnclosedTagStart(stack.getLast().pendingText)) return false;
                 stack.getLast().flushText();
                 if (speculative && !profile.isPoisoned(TemplateProfile.POISON_TAG_SPECULATION)) {
@@ -838,41 +927,41 @@ final class TemplateJitCompiler {
                 return true;
             }
 
-            if (site.kind == TagSiteProfile.KIND_FLEX_LEAF) {
+            if (snap.kind() == TagSiteProfile.KIND_FLEX_LEAF) {
                 if (hasUnclosedTagStart(stack.getLast().pendingText)) return false;
                 stack.getLast().flushText();
                 stack.getLast().children.add(new IrFlexLeaf(open, Component.text(open.raw)));
                 return true;
             }
 
-            if (site.kind == TagSiteProfile.KIND_INSERTING_CONTAINER || site.kind == TagSiteProfile.KIND_FLEX_CONTAINER) {
+            if (snap.kind() == TagSiteProfile.KIND_INSERTING_CONTAINER || snap.kind() == TagSiteProfile.KIND_FLEX_CONTAINER) {
                 stack.getLast().flushText();
                 stack.add(new StackFrame(open.name, open.arguments, open, null, null, null, false, true, null, null));
                 return true;
             }
 
-            if ((site.kind == TagSiteProfile.KIND_PREPROCESS_CONST_STYLE
-                    || site.kind == TagSiteProfile.KIND_PREPROCESS_CONST_GRADIENT
-                    || site.kind == TagSiteProfile.KIND_PREPROCESS_VAR_FRAME)
+            if ((snap.kind() == TagSiteProfile.KIND_PREPROCESS_CONST_STYLE
+                    || snap.kind() == TagSiteProfile.KIND_PREPROCESS_CONST_GRADIENT
+                    || snap.kind() == TagSiteProfile.KIND_PREPROCESS_VAR_FRAME)
                     && !profile.isPoisoned(TemplateProfile.POISON_PREPROCESS_STYLE)) {
                 if (hasUnclosedTagStart(stack.getLast().pendingText)) return false;
                 stack.getLast().flushText();
 
                 boolean canConstStyle = speculative
-                        && site.kind == TagSiteProfile.KIND_PREPROCESS_CONST_STYLE
-                        && site.expectedPreProcessValue != null
-                        && site.expectedPreProcessStyle != null
+                        && snap.kind() == TagSiteProfile.KIND_PREPROCESS_CONST_STYLE
+                        && snap.expectedPreProcessValue() != null
+                        && snap.expectedPreProcessStyle() != null
                         && !profile.isPoisoned(TemplateProfile.POISON_PREPROCESS_CONST);
 
                 boolean canConstGrad = speculative
-                        && site.kind == TagSiteProfile.KIND_PREPROCESS_CONST_GRADIENT
-                        && site.expectedPreProcessValue != null
-                        && site.expectedPreProcessGradient != null
+                        && snap.kind() == TagSiteProfile.KIND_PREPROCESS_CONST_GRADIENT
+                        && snap.expectedPreProcessValue() != null
+                        && snap.expectedPreProcessGradient() != null
                         && !profile.isPoisoned(TemplateProfile.POISON_PREPROCESS_CONST)
                         && !profile.isPoisoned(TemplateProfile.POISON_STANDARD_OWNERSHIP);
 
                 if (canConstStyle || canConstGrad) {
-                    CompiledTemplate expanded = TemplateCompiler.compile(site.expectedPreProcessValue);
+                    CompiledTemplate expanded = TemplateCompiler.compile(snap.expectedPreProcessValue());
                     if (expanded.ops.size() != 1
                             || !(expanded.ops.getFirst() instanceof OpenTagOp expOpen)
                             || expOpen.standardTag == null) {
@@ -880,9 +969,9 @@ final class TemplateJitCompiler {
                     }
                     IrPreProcessFrame spec = new IrPreProcessFrame(
                             open,
-                            site.expectedPreProcessValue,
-                            canConstStyle ? site.expectedPreProcessStyle : null,
-                            canConstGrad ? site.expectedPreProcessGradient : null,
+                            snap.expectedPreProcessValue(),
+                            canConstStyle ? snap.expectedPreProcessStyle() : null,
+                            canConstGrad ? snap.expectedPreProcessGradient() : null,
                             expOpen.name,
                             expOpen.standardTag,
                             new String[0],
@@ -901,7 +990,7 @@ final class TemplateJitCompiler {
                 return true;
             }
 
-            if (site.kind == TagSiteProfile.KIND_UNRESOLVED) {
+            if (snap.kind() == TagSiteProfile.KIND_UNRESOLVED) {
                 stack.getLast().flushText();
                 if (speculative && !profile.isPoisoned(TemplateProfile.POISON_TAG_SPECULATION)) {
                     stack.getLast().children.add(new IrUnresolvedGuard(open, Component.text(open.raw)));
@@ -1141,7 +1230,7 @@ final class TemplateJitCompiler {
             usesResolver = true;
             String tagVar = nextVar("t");
             if (op.hasDynamicArgs) {
-                int kOp = pool.add("CompiledTemplate.OpenTagOp", op);
+                int kOp = pool.add(TYPE_OPEN_TAG_OP, op);
                 out.append("      final Tag ").append(tagVar)
                         .append(" = TemplateJitRuntime.resolveDynamicArgs(engine, extraResolver, K").append(kOp).append(");\n");
                 return tagVar;
@@ -1152,7 +1241,7 @@ final class TemplateJitCompiler {
                 out.append("      final Tag ").append(tagVar)
                         .append(" = TemplateJitRuntime.resolveZeroArg(engine, extraResolver, K").append(kName).append(");\n");
             } else if (staticArgs.size() == 1) {
-                int kArg0 = pool.add("Tag.Argument", staticArgs.getFirst());
+                int kArg0 = pool.add(TYPE_TAG_ARGUMENT, staticArgs.getFirst());
                 out.append("      final Tag ").append(tagVar)
                         .append(" = TemplateJitRuntime.resolveOneArg(engine, extraResolver, K").append(kName)
                         .append(", K").append(kArg0).append(");\n");
@@ -1351,8 +1440,8 @@ final class TemplateJitCompiler {
                 String compVar = nextVar("c");
                 if (colorizer.gradient() != null && colorizer.bedrockAware()) {
                     usesResolver = true;
-                    int kOp = pool.add("CompiledTemplate.OpenTagOp", colorizer.op());
-                    int kColors = pool.add("TextColor[]", colorizer.gradient().normalizedColors());
+                    int kOp = pool.add(TYPE_OPEN_TAG_OP, colorizer.op());
+                    int kColors = pool.add(TYPE_TEXT_COLOR_ARRAY, colorizer.gradient().normalizedColors());
                     out.append("      final Component ").append(compVar)
                             .append(" = TemplateJitRuntime.buildJavaOrBedrockGradient(engine, extraResolver, K").append(kOp)
                             .append(", K").append(kColors)
@@ -1487,7 +1576,7 @@ final class TemplateJitCompiler {
 
             if (styleExpr instanceof DynamicClickStyle clickDyn) {
                 usesResolver = true;
-                int kOp = pool.add("CompiledTemplate.OpenTagOp", clickDyn.op());
+                int kOp = pool.add(TYPE_OPEN_TAG_OP, clickDyn.op());
                 int kAction = pool.add("String", clickDyn.action());
                 String styleVar = nextVar("s");
                 out.append("      final Style ").append(styleVar)
