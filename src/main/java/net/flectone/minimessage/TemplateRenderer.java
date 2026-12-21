@@ -74,6 +74,7 @@ final class TemplateRenderer {
     private boolean unsupported;
     private @Nullable OpenTagOp fallbackTriggerOp;
     private byte fallbackTriggerKind;
+    private @NonNull FallbackCause fallbackCause = FallbackCause.OTHER;
 
     TemplateRenderer(@NonNull TagResolver resolver,
                      int fastTagsMask,
@@ -102,6 +103,17 @@ final class TemplateRenderer {
 
     byte fallbackTriggerKind() {
         return fallbackTriggerKind;
+    }
+
+    @NonNull FallbackCause fallbackCause() {
+        return fallbackCause;
+    }
+
+    private void markUnsupported(@NonNull FallbackCause cause) {
+        if (!unsupported) {
+            this.fallbackCause = cause;
+            this.unsupported = true;
+        }
     }
 
     @Nullable Component render(@NonNull CompiledTemplate template) {
@@ -156,7 +168,7 @@ final class TemplateRenderer {
         if (unsupported) return;
         if (tag == null) {
             if (op.unquotedDynamicArgMask != 0) {
-                unsupported = true;
+                markUnsupported(FallbackCause.UNQUOTED_NESTED_UNRESOLVED);
                 return;
             }
             if (site != null) site.recordUnresolved();
@@ -205,13 +217,13 @@ final class TemplateRenderer {
             if (site != null) site.recordPoly();
             fallbackTriggerOp = op;
             fallbackTriggerKind = FALLBACK_MODIFYING;
-            unsupported = true;
+            markUnsupported(FallbackCause.CUSTOM_MODIFYING_TAG);
             return;
         }
 
         if (site != null) site.recordPoly();
         if (op.unquotedDynamicArgMask != 0) {
-            unsupported = true;
+            markUnsupported(FallbackCause.UNQUOTED_NESTED_UNRESOLVED);
             return;
         }
         text.append(op.raw);
@@ -276,7 +288,7 @@ final class TemplateRenderer {
                     ClickEvent<?> event = TemplateCompiler.buildClickEvent(click.action(), value, nbt, runHandler);
                     if (event == null) {
                         if (op.unquotedDynamicArgMask != 0) {
-                            unsupported = true;
+                            markUnsupported(FallbackCause.UNQUOTED_NESTED_UNRESOLVED);
                             return;
                         }
                         text.append(op.raw);
@@ -326,7 +338,7 @@ final class TemplateRenderer {
         ClickEvent<?> event = TemplateCompiler.buildClickEvent(action, value, nbt, options.runCommandClickHandler());
         if (event == null) {
             if (op.unquotedDynamicArgMask != 0) {
-                unsupported = true;
+                markUnsupported(FallbackCause.UNQUOTED_NESTED_UNRESOLVED);
                 return true;
             }
             text.append(op.raw);
@@ -348,7 +360,7 @@ final class TemplateRenderer {
             if (site != null) site.recordPoly();
             fallbackTriggerOp = op;
             fallbackTriggerKind = FALLBACK_PREPROCESS_UNCLOSED;
-            unsupported = true;
+            markUnsupported(FallbackCause.PREPROCESS_AFTER_UNCLOSED_ANGLE);
             return;
         }
 
@@ -571,22 +583,33 @@ final class TemplateRenderer {
         if (singleName != null) {
             StandardTag std = StandardTagIndex.tagForName(singleName);
             if (std != null && (fastTagsMask & StandardTagIndex.bit(std)) != 0) {
+                markUnsupported(FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                 return null;
             }
             if (!resolver.has(singleName)) {
+                markUnsupported(FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                 return null;
             }
             Tag tag = resolveSafely(singleName, CompiledTemplate.EMPTY_QUEUE);
             if (!(tag instanceof PreProcess preProcess)) {
+                markUnsupported(FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                 return null;
             }
             String val = preProcess.value();
             if (val.indexOf('<') < 0) {
-                return TemplateJitRuntime.isSafeUnquotedPreProcessValue(val, isLastArg) ? val : null;
+                if (!TemplateJitRuntime.isSafeUnquotedPreProcessValue(val, isLastArg)) {
+                    markUnsupported(FallbackCause.UNQUOTED_NESTED_UNSAFE_VALUE);
+                    return null;
+                }
+                return val;
             }
         }
 
-        return resolveUnquotedPreProcessString(rawArg, isLastArg);
+        String expanded = resolveUnquotedPreProcessString(rawArg, isLastArg);
+        if (expanded == null && !unsupported) {
+            markUnsupported(FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
+        }
+        return expanded;
     }
 
     @Nullable String resolveUnquotedPreProcessString(@NonNull String value, boolean isLastArg) {
@@ -601,6 +624,7 @@ final class TemplateRenderer {
         }
 
         if (current.indexOf('<') >= 0 || current.indexOf('>') >= 0) {
+            markUnsupported(FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
             return null;
         }
 
@@ -625,17 +649,25 @@ final class TemplateRenderer {
             if (ch != '<') continue;
 
             int tagEnd = findSimpleTagEnd(source, i, len);
-            if (tagEnd <= i + 1) return null;
+            if (tagEnd <= i + 1) {
+                markUnsupported(FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
+                return null;
+            }
 
-            if (source.charAt(i + 1) == '/') return null;
+            if (source.charAt(i + 1) == '/') {
+                markUnsupported(FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
+                return null;
+            }
 
             CompiledTemplate compiled = templateLookup.apply(source.substring(i, tagEnd + 1));
             if (compiled.ops.size() != 1 || !(compiled.ops.getFirst() instanceof OpenTagOp open)) {
+                markUnsupported(FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                 return null;
             }
 
             Tag tag = resolvePreProcessOnly(open);
             if (!(tag instanceof PreProcess preProcess)) {
+                markUnsupported(FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                 return null;
             }
 
@@ -643,16 +675,19 @@ final class TemplateRenderer {
             boolean isAtEndOfTag = isLastArg && tagEnd == len - 1;
             if (replacement.indexOf('<') < 0) {
                 if (!TemplateJitRuntime.isSafeUnquotedPreProcessValue(replacement, isAtEndOfTag)) {
+                    markUnsupported(FallbackCause.UNQUOTED_NESTED_UNSAFE_VALUE);
                     return null;
                 }
             } else {
                 for (int k = 0; k < replacement.length(); k++) {
                     char rc = replacement.charAt(k);
                     if (rc == ':' || rc == '\'' || rc == '"' || rc == '\\') {
+                        markUnsupported(FallbackCause.UNQUOTED_NESTED_UNSAFE_VALUE);
                         return null;
                     }
                 }
                 if (isAtEndOfTag && replacement.endsWith("/")) {
+                    markUnsupported(FallbackCause.UNQUOTED_NESTED_UNSAFE_VALUE);
                     return null;
                 }
             }
@@ -679,7 +714,7 @@ final class TemplateRenderer {
             return null;
         } catch (ClassCastException ignored) {
             // Custom resolver called Context.newException(msg, args) which casts to Adventure's package-private ArgumentQueueImpl
-            unsupported = true;
+            markUnsupported(FallbackCause.ARGUMENT_QUEUE_CLASS_CAST);
             return null;
         }
     }

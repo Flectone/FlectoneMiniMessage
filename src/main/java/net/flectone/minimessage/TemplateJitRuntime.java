@@ -665,7 +665,7 @@ final class TemplateJitRuntime {
                                    @NonNull RenderOptions options,
                                    @NonNull TrapReason reason) {
         TemplateProfile profile = template.profile;
-        if (profile != null && profile.recordTrap(reason)) {
+        if (profile != null && profile.recordTrap(reason, engine.metrics)) {
             profile.deoptimizeToConservative(engine);
         }
         return engine.deserializeAfterTrap(template, extraResolver, options, reason);

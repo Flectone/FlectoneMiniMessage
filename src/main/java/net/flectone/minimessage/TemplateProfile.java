@@ -63,6 +63,7 @@ final class TemplateProfile {
     volatile @Nullable Function<String, ClickEvent<?>> observedRunClickHandler;
     volatile boolean multipleRunClickHandlers;
     volatile @Nullable JitRunner conservativeRunner;
+    volatile boolean featuresRecorded;
 
     volatile @Nullable FlectoneMiniMessage fallbackEngine;
     volatile int fallbackFastMask;
@@ -178,7 +179,7 @@ final class TemplateProfile {
      * (either via burst or sustained trap rate >= 5% for ratio-gated guards) and the template
      * should be deoptimized / recompiled to a more conservative tier.
      */
-    synchronized boolean recordTrap(@NonNull TrapReason reason) {
+    synchronized boolean recordTrap(@NonNull TrapReason reason, @NonNull JitMetricsCollector metrics) {
         trapCount++;
         int ord = reason.ordinal();
         int count = ++reasonTraps[ord];
@@ -186,11 +187,13 @@ final class TemplateProfile {
         this.fastSinceLastTrap = 0;
 
         if ((poisonMask & reason.poisonBit) != 0) {
+            metrics.recordTrap(reason, false);
             if (tier == JitTier.TIER1_CONSERVATIVE
                     && count >= 8
                     && (long) count * 10L >= (long) fastExecutions) {
                 tier = JitTier.DEOPT_PERMANENT;
                 template.jitRunner = null;
+                metrics.recordDeoptToPermanent(template, this, true);
             }
             return false;
         }
@@ -198,8 +201,10 @@ final class TemplateProfile {
         if (!reason.ratioGated) {
             if (count >= reason.poisonThreshold) {
                 poisonMask |= reason.poisonBit;
+                metrics.recordTrap(reason, true);
                 return true;
             }
+            metrics.recordTrap(reason, false);
             return false;
         }
 
@@ -213,8 +218,10 @@ final class TemplateProfile {
         boolean isHighRate = count >= reason.poisonThreshold && (long) count * 20L >= (long) fastExecutions;
         if (isBurst || isHighRate) {
             poisonMask |= reason.poisonBit;
+            metrics.recordTrap(reason, true);
             return true;
         }
+        metrics.recordTrap(reason, false);
         return false;
     }
 
@@ -248,16 +255,17 @@ final class TemplateProfile {
         template.jitRunner = runner;
     }
 
-    synchronized void installFallbackDirect(@NonNull FlectoneMiniMessage engine,
-                                            int fastMask,
-                                            @NonNull JitRunner runner) {
+    synchronized boolean installFallbackDirect(@NonNull FlectoneMiniMessage engine,
+                                               int fastMask,
+                                               @NonNull JitRunner runner) {
         if (template.jitRunner != null || isPoisoned(POISON_FALLBACK_DIRECT)) {
-            return;
+            return false;
         }
         this.fallbackEngine = engine;
         this.fallbackFastMask = fastMask;
         this.tier = JitTier.FALLBACK_DIRECT;
         template.jitRunner = runner;
+        return true;
     }
 
     synchronized void deoptimizeToConservative(@NonNull FlectoneMiniMessage engine) {
@@ -267,11 +275,13 @@ final class TemplateProfile {
             fastExecutions = 0;
             fastSinceLastTrap = 0;
             template.jitRunner = conservative;
+            engine.metrics.recordDeoptTier2ToTier1();
             return;
         }
         template.jitRunner = null;
         if (recompileCount >= MAX_RECOMPILES) {
             tier = JitTier.DEOPT_PERMANENT;
+            engine.metrics.recordDeoptToPermanent(template, this, false);
             return;
         }
         tier = JitTier.INTERPRETER;

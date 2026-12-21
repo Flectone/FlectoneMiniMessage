@@ -46,6 +46,7 @@ public final class FlectoneMiniMessage {
     private final RenderOptions defaultOptions;
     private final Context context;
     private final Function<String, CompiledTemplate> compiler = this::compile;
+    final JitMetricsCollector metrics;
     private final Set<String> knownDefaultModifyingTags = ConcurrentHashMap.newKeySet(4);
     private volatile String @NonNull [] knownModifyingPrefixes = new String[0];
 
@@ -115,6 +116,7 @@ public final class FlectoneMiniMessage {
                 ? null
                 : new ConcurrentHashMap<>(128);
         this.defaultOptions = defaultOptions != null ? defaultOptions : RenderOptions.DEFAULT;
+        this.metrics = new JitMetricsCollector(this.defaultTags == TagResolver.empty());
         this.context = captureContext();
     }
 
@@ -142,6 +144,7 @@ public final class FlectoneMiniMessage {
         if (cached != null) return cached;
 
         CompiledTemplate compiled = TemplateCompiler.compile(message);
+        metrics.recordAstCompile();
         templateCache.put(message, compiled);
         return compiled;
     }
@@ -211,6 +214,7 @@ public final class FlectoneMiniMessage {
         if (message.isEmpty()) return Component.empty();
 
         if (options.legacyColors()) {
+            metrics.recordLegacyRender();
             ConcurrentHashMap<String, CompiledTemplate> legacyCache = this.legacyTemplateCache;
             if (legacyCache != null) {
                 CompiledTemplate cached = legacyCache.get(message);
@@ -221,6 +225,7 @@ public final class FlectoneMiniMessage {
                 CompiledTemplate compiled = compile(prepared);
                 if (legacyCache.size() >= MAX_LEGACY_CACHE_SIZE) {
                     legacyCache.clear();
+                    metrics.recordLegacyCacheClear();
                 }
                 legacyCache.put(message, compiled);
                 return deserialize(compiled, resolver, options);
@@ -238,6 +243,9 @@ public final class FlectoneMiniMessage {
                 return deserialize(cached, resolver, options);
             }
             if (containsAnyModifyingTag(prepared, modPrefixes)) {
+                metrics.recordOptions(options);
+                metrics.recordDefaultModifyingFastBail();
+                metrics.recordAdventureFallbackRender();
                 return fallbackDeserialize(prepared, defaultTags, options);
             }
         }
@@ -255,8 +263,11 @@ public final class FlectoneMiniMessage {
      */
     public @NonNull Component deserialize(@NonNull CompiledTemplate template, @NonNull TagResolver resolver, @NonNull RenderOptions options) {
         if (template.plainComponent != null) {
+            metrics.recordPlainRender();
             return template.plainComponent;
         }
+
+        metrics.recordOptions(options);
 
         JitRunner runner = template.jitRunner;
         if (runner != null) {
@@ -307,6 +318,7 @@ public final class FlectoneMiniMessage {
         String modifyingTag = null;
         CompiledTemplate.OpenTagOp triggerOp = null;
         byte triggerKind = TemplateRenderer.FALLBACK_NONE;
+        FallbackCause fallbackCause = FallbackCause.OTHER;
         try {
             TemplateRenderer renderer = new TemplateRenderer(
                     effectiveResolver,
@@ -318,16 +330,23 @@ public final class FlectoneMiniMessage {
                     collectProfile ? profile : null
             );
             Component rendered = renderer.render(template);
-            if (rendered != null) return rendered;
+            if (rendered != null) {
+                metrics.recordInterpreterRender();
+                return rendered;
+            }
             modifyingTag = renderer.modifyingTagName();
             triggerOp = renderer.fallbackTriggerOp();
             triggerKind = renderer.fallbackTriggerKind();
+            fallbackCause = renderer.fallbackCause();
         } catch (Exception ignored) {
-            // Fall back to Adventure MiniMessage below
+            fallbackCause = FallbackCause.RENDER_EXCEPTION;
         } finally {
             slot.base = prevBase;
             slot.extra = prevExtra;
         }
+
+        metrics.recordAdventureFallbackRender();
+        metrics.recordFallback(fallbackCause, template, profile);
 
         if (modifyingTag != null && resolver == TagResolver.empty() && defaultTags.has(modifyingTag)) {
             recordDefaultModifyingTag(modifyingTag);
@@ -345,10 +364,12 @@ public final class FlectoneMiniMessage {
                 && !profile.isPoisoned(TemplateProfile.POISON_FALLBACK_DIRECT)
                 && template.jitRunner == null
                 && ++profile.fallbackHits >= TemplateJitCompiler.FALLBACK_DIRECT_THRESHOLD) {
-            profile.installFallbackDirect(
+            if (profile.installFallbackDirect(
                     this, defaultFastMask,
                     TemplateJitCompiler.createFallbackDirectRunner(
-                            this, template, defaultFastMask, emptyExtraDirect, triggerOp, triggerKind));
+                            this, template, defaultFastMask, emptyExtraDirect, triggerOp, triggerKind))) {
+                metrics.recordFallbackDirectPromoted();
+            }
         }
 
         return fallbackDeserialize(template.source(), effectiveResolver, options);
@@ -396,6 +417,28 @@ public final class FlectoneMiniMessage {
         if (legacyTemplateCache != null) {
             legacyTemplateCache.clear();
         }
+    }
+
+    /**
+     * Returns a non-destructive anonymized telemetry snapshot of the current collection window
+     * without resetting any counters.
+     *
+     * @return immutable metrics snapshot
+     */
+    public @NonNull JitMetricsSnapshot metricsSnapshot() {
+        return metrics.snapshot();
+    }
+
+    /**
+     * Returns an anonymized delta telemetry snapshot covering events since the previous drain
+     * (or engine creation) and resets interval counters for the next collection window.
+     *
+     * <p>Designed for periodic telemetry reporters (e.g. every 15–30 minutes).</p>
+     *
+     * @return immutable delta metrics snapshot
+     */
+    public @NonNull JitMetricsSnapshot drainMetricsSnapshot() {
+        return metrics.drainSnapshot();
     }
 
     /**

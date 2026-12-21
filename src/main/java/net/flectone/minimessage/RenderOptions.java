@@ -47,6 +47,15 @@ public final class RenderOptions {
                 || preserveOpenColorTags;
     }
 
+    int hooksMask() {
+        int mask = 0;
+        if (preserveOpenColorTags) mask |= 1;
+        if (runCommandClickHandler != null) mask |= 2;
+        if (missingTagPredicate != null) mask |= 4;
+        if (ignoreStraySelfClosingTags) mask |= 8;
+        return mask;
+    }
+
     /**
      * Builder for {@link RenderOptions}.
      */

@@ -130,6 +130,11 @@ final class TemplateJitCompiler {
         }
     }
 
+    static int activeJitClassCount() {
+        drainRetiredRunners();
+        return ACTIVE_JIT_CLASSES.get();
+    }
+
     static boolean isWorkerAlive() {
         Thread t = workerThread;
         return t != null && t.isAlive();
@@ -162,11 +167,18 @@ final class TemplateJitCompiler {
                                @NonNull TemplateProfile profile,
                                boolean speculative) {
         if (profile.totalOpCount > MAX_COMPILED_RAW_OPS) {
+            if (!profile.featuresRecorded) {
+                profile.featuresRecorded = true;
+                engine.metrics.recordProfileFeatures(template, profile);
+            }
+            engine.metrics.recordReject(JitRejectReason.TOO_MANY_OPS, template, profile, 0);
+            engine.metrics.recordDeoptToPermanent(template, profile, false);
             profile.finishCompile(null, JitTier.DEOPT_PERMANENT);
             return;
         }
         drainRetiredRunners();
         if (ACTIVE_JIT_CLASSES.get() >= MAX_ACTIVE_JIT_CLASSES) {
+            engine.metrics.recordReject(JitRejectReason.ACTIVE_CLASS_CAP, template, profile, 0);
             return;
         }
         if (!profile.tryClaimRecompile()) {
@@ -174,6 +186,7 @@ final class TemplateJitCompiler {
         }
         if (!COMPILE_QUEUE.offer(new CompileTask(engine, template, profile, speculative, null))) {
             profile.compileInFlight = false;
+            engine.metrics.recordReject(JitRejectReason.QUEUE_FULL, template, profile, 0);
             return;
         }
         ensureWorkerStarted();
@@ -235,11 +248,22 @@ final class TemplateJitCompiler {
                                           @NonNull CompiledTemplate template,
                                           @NonNull TemplateProfile profile,
                                           boolean speculative) {
+        long startNanos = System.nanoTime();
+        boolean isDeoptRecompile = !speculative && profile.recompileCount > 0;
         try {
+            if (!profile.featuresRecorded) {
+                profile.featuresRecorded = true;
+                engine.metrics.recordProfileFeatures(template, profile);
+            }
+
+            drainRetiredRunners();
             if (ACTIVE_JIT_CLASSES.get() >= MAX_ACTIVE_JIT_CLASSES) {
                 profile.compileInFlight = false;
+                engine.metrics.recordReject(JitRejectReason.ACTIVE_CLASS_CAP, template, profile, 0);
                 return;
             }
+
+            int[] bytecodeBytesOut = new int[1];
 
             // Tier 2 Static Constant-Folded Specialization
             if (speculative
@@ -249,22 +273,29 @@ final class TemplateJitCompiler {
                     && !profile.sawPreserveOpenColorTags
                     && !profile.isPoisoned(TemplateProfile.POISON_STATIC_CONST)
                     && !profile.isPoisoned(TemplateProfile.POISON_STANDARD_OWNERSHIP)) {
-                JitRunner staticRunner = compileStaticRunner(engine, template, profile);
+                JitRunner staticRunner = compileStaticRunner(engine, template, profile, bytecodeBytesOut);
                 if (staticRunner != null) {
+                    engine.metrics.recordCompiled(true, JitTier.TIER2_SPECULATIVE, bytecodeBytesOut[0],
+                            profile.totalOpCount, System.nanoTime() - startNanos);
                     profile.finishCompile(staticRunner, JitTier.TIER2_SPECULATIVE);
                     return;
                 }
             }
 
             // Dynamic IR Partial Evaluation (Tier 2 speculative or Tier 1 conservative)
-            IrNode root = IrBuilder.build(template, profile, speculative);
+            JitRejectReason[] rejectOut = new JitRejectReason[1];
+            IrNode root = IrBuilder.build(template, profile, speculative, rejectOut);
             if (root == null) {
                 if (speculative) {
-                    root = IrBuilder.build(template, profile, false);
+                    rejectOut[0] = null;
+                    root = IrBuilder.build(template, profile, false, rejectOut);
                     speculative = false;
                 }
                 if (root == null) {
-                    profile.lastRejectReason = "IrBuilder.build returned null";
+                    JitRejectReason reason = rejectOut[0] != null ? rejectOut[0] : JitRejectReason.UNSUPPORTED_SITE_KIND;
+                    profile.lastRejectReason = reason.name();
+                    engine.metrics.recordReject(reason, template, profile, 0);
+                    engine.metrics.recordDeoptToPermanent(template, profile, false);
                     profile.finishCompile(null, JitTier.DEOPT_PERMANENT);
                     return;
                 }
@@ -272,20 +303,32 @@ final class TemplateJitCompiler {
 
             IrNode folded = IrBuilder.fold(root);
             JitTier targetTier = speculative ? JitTier.TIER2_SPECULATIVE : JitTier.TIER1_CONSERVATIVE;
-            JitRunner runner = compileDynamicRunner(template, profile, folded, targetTier);
+            bytecodeBytesOut[0] = 0;
+            JitRunner runner = compileDynamicRunner(engine, template, profile, folded, targetTier, bytecodeBytesOut);
             if (runner == null) {
-                profile.lastRejectReason = "bytecode exceeded MAX_BYTECODE_BYTES";
+                profile.lastRejectReason = JitRejectReason.BYTECODE_TOO_LARGE.name();
+                engine.metrics.recordReject(JitRejectReason.BYTECODE_TOO_LARGE, template, profile, bytecodeBytesOut[0]);
+                engine.metrics.recordDeoptToPermanent(template, profile, false);
+            } else {
+                engine.metrics.recordCompiled(false, targetTier, bytecodeBytesOut[0],
+                        profile.totalOpCount, System.nanoTime() - startNanos);
+                if (isDeoptRecompile && targetTier == JitTier.TIER1_CONSERVATIVE) {
+                    engine.metrics.recordDeoptTier2ToTier1();
+                }
             }
             profile.finishCompile(runner, targetTier);
         } catch (Throwable t) {
             profile.lastCompileError = t;
+            engine.metrics.recordJaninoError(t, template, profile);
+            engine.metrics.recordDeoptToPermanent(template, profile, false);
             profile.finishCompile(null, JitTier.DEOPT_PERMANENT);
         }
     }
 
     private static @Nullable JitRunner compileStaticRunner(@NonNull FlectoneMiniMessage engine,
                                                            @NonNull CompiledTemplate template,
-                                                           @NonNull TemplateProfile profile) throws Throwable {
+                                                           @NonNull TemplateProfile profile,
+                                                           int[] bytecodeBytesOut) throws Throwable {
         Component prebuilt = new TemplateRenderer(
                 StandardTags.defaults(),
                 StandardTagIndex.ALL_TAGS_MASK,
@@ -328,18 +371,21 @@ final class TemplateJitCompiler {
         }
         src.append("    K").append(kProf).append(".fastExecutions++;\n");
         src.append("    K").append(kProf).append(".fastSinceLastTrap++;\n");
+        src.append("    engine.metrics.recordTier2StaticRender();\n");
         src.append("    return K").append(kResult).append(";\n");
         src.append("  }\n");
         src.append("  public JitTier tier() { return JitTier.TIER2_SPECULATIVE; }\n");
         src.append("}\n");
 
-        return defineHiddenRunner(src.toString(), pool.toArray());
+        return defineHiddenRunner(engine, src.toString(), pool.toArray(), bytecodeBytesOut);
     }
 
-    private static @Nullable JitRunner compileDynamicRunner(@NonNull CompiledTemplate template,
+    private static @Nullable JitRunner compileDynamicRunner(@NonNull FlectoneMiniMessage engine,
+                                                            @NonNull CompiledTemplate template,
                                                             @NonNull TemplateProfile profile,
                                                             @NonNull IrNode root,
-                                                            @NonNull JitTier tier) throws Throwable {
+                                                            @NonNull JitTier tier,
+                                                            int[] bytecodeBytesOut) throws Throwable {
         String className = (tier == JitTier.TIER2_SPECULATIVE ? "JitTier2$" : "JitTier1$") + CLASS_SEQ.getAndIncrement();
         ConstPool pool = new ConstPool();
         int kTmpl = pool.add("CompiledTemplate", template);
@@ -402,6 +448,9 @@ final class TemplateJitCompiler {
             src.append("    }\n");
         }
 
+        String recordCall = tier == JitTier.TIER2_SPECULATIVE
+                ? "engine.metrics.recordTier2DynamicRender();"
+                : "engine.metrics.recordTier1Render();";
         if (emitter.usesResolver) {
             src.append("    FlectoneMiniMessage.ResolverSlot slot = engine.resolverSlot();\n");
             src.append("    TagResolver prevBase = slot.base;\n");
@@ -412,6 +461,7 @@ final class TemplateJitCompiler {
             src.append(body);
             src.append("      K").append(kProf).append(".fastExecutions++;\n");
             src.append("      K").append(kProf).append(".fastSinceLastTrap++;\n");
+            src.append("      ").append(recordCall).append('\n');
             src.append("      return TemplateJitRuntime.nonNull(").append(resultVar).append(");\n");
             src.append("    } finally {\n");
             src.append("      slot.base = prevBase;\n");
@@ -421,6 +471,7 @@ final class TemplateJitCompiler {
             src.append(body);
             src.append("    K").append(kProf).append(".fastExecutions++;\n");
             src.append("    K").append(kProf).append(".fastSinceLastTrap++;\n");
+            src.append("    ").append(recordCall).append('\n');
             src.append("    return TemplateJitRuntime.nonNull(").append(resultVar).append(");\n");
         }
 
@@ -428,7 +479,7 @@ final class TemplateJitCompiler {
         src.append("  public JitTier tier() { return JitTier.").append(tier.name()).append("; }\n");
         src.append("}\n");
 
-        return defineHiddenRunner(src.toString(), pool.toArray());
+        return defineHiddenRunner(engine, src.toString(), pool.toArray(), bytecodeBytesOut);
     }
 
     private static void collectDynamicRequirements(@NonNull IrNode node,
@@ -474,16 +525,21 @@ final class TemplateJitCompiler {
         }
     }
 
-    private static @Nullable JitRunner defineHiddenRunner(@NonNull String source, Object @NonNull [] classData) throws Throwable {
+    private static @Nullable JitRunner defineHiddenRunner(@NonNull FlectoneMiniMessage engine,
+                                                          @NonNull String source,
+                                                          Object @NonNull [] classData,
+                                                          int[] bytecodeBytesOut) throws Throwable {
         drainRetiredRunners();
         byte[] bytecode = compileJavaSourceWithJanino(source);
+        bytecodeBytesOut[0] = bytecode.length;
         if (bytecode.length > MAX_CLASSFILE_BYTES) {
             return null;
         }
         MethodHandles.Lookup hidden = PACKAGE_LOOKUP.defineHiddenClassWithClassData(bytecode, classData, true);
         JitRunner runner = (JitRunner) hidden.findConstructor(hidden.lookupClass(), NO_ARG_CTOR).invoke();
         LIVE_REFS.add(new WeakReference<>(runner, RETIRED_RUNNERS));
-        ACTIVE_JIT_CLASSES.incrementAndGet();
+        int active = ACTIVE_JIT_CLASSES.incrementAndGet();
+        engine.metrics.recordActiveClasses(active);
         return runner;
     }
 
@@ -542,11 +598,13 @@ final class TemplateJitCompiler {
                 if (engine.defaultFastMask != expectedFastMask) {
                     return TemplateJitRuntime.trap(engine, template, extraResolver, options, TrapReason.FALLBACK_GUARD_FAILED);
                 }
+                engine.metrics.recordFallbackDirectRender();
                 return engine.fallbackDeserializeDirect(template.source(), engine.defaultTags(), options);
             }
             if (!TemplateJitRuntime.matchesFallbackTrigger(engine, extraResolver, triggerOp, triggerKind)) {
                 return TemplateJitRuntime.trap(engine, template, extraResolver, options, TrapReason.FALLBACK_GUARD_FAILED);
             }
+            engine.metrics.recordFallbackDirectRender();
             return engine.fallbackDeserializeWithExtra(template.source(), extraResolver, options);
         }
 
@@ -745,13 +803,15 @@ final class TemplateJitCompiler {
 
         static @Nullable IrNode build(@NonNull CompiledTemplate template,
                                       @NonNull TemplateProfile profile,
-                                      boolean speculative) {
-            return buildOps(template.ops, profile, speculative);
+                                      boolean speculative,
+                                      @Nullable JitRejectReason @NonNull [] rejectOut) {
+            return buildOps(template.ops, profile, speculative, rejectOut);
         }
 
         private static @Nullable IrNode buildOps(@NonNull List<TemplateOp> ops,
                                                  @NonNull TemplateProfile profile,
-                                                 boolean speculative) {
+                                                 boolean speculative,
+                                                 @Nullable JitRejectReason @NonNull [] rejectOut) {
             List<StackFrame> stack = new ArrayList<>(8);
             stack.add(new StackFrame(null, List.of(), null, new ConstStyle(Style.empty()), null, null, false, false, null, null));
 
@@ -759,11 +819,11 @@ final class TemplateJitCompiler {
                 if (op instanceof LiteralOp literal) {
                     stack.getLast().pendingText.append(literal.text());
                 } else if (op instanceof OpenTagOp open) {
-                    if (!lowerOpenTag(open, stack, profile, speculative)) {
+                    if (!lowerOpenTag(open, stack, profile, speculative, rejectOut)) {
                         return null;
                     }
                 } else if (op instanceof CloseTagOp close) {
-                    if (!lowerCloseTag(close, stack)) {
+                    if (!lowerCloseTag(close, stack, rejectOut)) {
                         return null;
                     }
                 }
@@ -778,10 +838,18 @@ final class TemplateJitCompiler {
             return stack.getFirst().finish(false);
         }
 
+        private static boolean reject(@Nullable JitRejectReason @NonNull [] rejectOut, @NonNull JitRejectReason reason) {
+            if (rejectOut[0] == null) {
+                rejectOut[0] = reason;
+            }
+            return false;
+        }
+
         private static boolean lowerOpenTag(@NonNull OpenTagOp open,
                                             @NonNull List<StackFrame> stack,
                                             @NonNull TemplateProfile profile,
-                                            boolean speculative) {
+                                            boolean speculative,
+                                            @Nullable JitRejectReason @NonNull [] rejectOut) {
             TagSiteProfile site = profile.site(open.siteIndex);
             TagSiteProfile.SiteState snap = site != null ? site.snapshot() : null;
 
@@ -789,7 +857,9 @@ final class TemplateJitCompiler {
                 if (snap != null && snap.kind() != TagSiteProfile.KIND_NONE && snap.kind() != TagSiteProfile.KIND_STANDARD) {
                     // Special case: Bedrock shadows <gradient> (standardTagWasShadowed)
                     if (!(open.standardTag == StandardTag.GRADIENT && site.standardTagWasShadowed)) {
-                        return false;
+                        return reject(rejectOut, snap.kind() == TagSiteProfile.KIND_POLY
+                                ? JitRejectReason.POLY_SITE
+                                : JitRejectReason.UNSUPPORTED_STANDARD_TAG);
                     }
                 }
 
@@ -868,7 +938,7 @@ final class TemplateJitCompiler {
                             String val = open.arguments.get(1);
                             String nbt = open.arguments.size() >= 3 ? open.arguments.get(2) : null;
                             ClickEvent<?> ev = TemplateCompiler.buildClickEvent(click.action(), val, nbt, null);
-                            if (ev == null) return false;
+                            if (ev == null) return reject(rejectOut, JitRejectReason.UNSUPPORTED_STANDARD_TAG);
                             Style customStyle = null;
                             if (isRunCmd && cachedHandler != null) {
                                 ClickEvent<?> cev = cachedHandler.apply(val);
@@ -889,7 +959,7 @@ final class TemplateJitCompiler {
                     if (hover.staticStyle() != null) {
                         hoverExpr = new ConstStyle(hover.staticStyle());
                     } else {
-                        IrNode innerNode = buildOps(hover.template().ops, profile, speculative);
+                        IrNode innerNode = buildOps(hover.template().ops, profile, speculative, rejectOut);
                         if (innerNode == null) return false;
                         hoverExpr = new HoverStyle(innerNode);
                     }
@@ -897,12 +967,12 @@ final class TemplateJitCompiler {
                     stack.add(new StackFrame(open.name, open.arguments, open, hoverExpr, null, null, false, false, null, null));
                     return true;
                 }
-                return false;
+                return reject(rejectOut, JitRejectReason.UNSUPPORTED_STANDARD_TAG);
             }
 
             // Custom / non-precompiled tag: rely on runtime site profile
             if (snap == null) {
-                return false;
+                return reject(rejectOut, JitRejectReason.UNSUPPORTED_SITE_KIND);
             }
 
             if (snap.kind() == TagSiteProfile.KIND_INSERTING_LEAF) {
@@ -910,14 +980,18 @@ final class TemplateJitCompiler {
                 if (speculative && !profile.isPoisoned(TemplateProfile.POISON_TAG_SPECULATION)) {
                     stack.getLast().children.add(new IrInsertingLeaf(open));
                 } else {
-                    if (hasUnclosedTagStart(stack.getLast().pendingText)) return false;
+                    if (hasUnclosedTagStart(stack.getLast().pendingText)) {
+                        return reject(rejectOut, JitRejectReason.UNCLOSED_ANGLE_BEFORE_TAG);
+                    }
                     stack.getLast().children.add(new IrFlexLeaf(open, Component.text(open.raw)));
                 }
                 return true;
             }
 
             if (snap.kind() == TagSiteProfile.KIND_PREPROCESS_PLAIN) {
-                if (hasUnclosedTagStart(stack.getLast().pendingText)) return false;
+                if (hasUnclosedTagStart(stack.getLast().pendingText)) {
+                    return reject(rejectOut, JitRejectReason.UNCLOSED_ANGLE_BEFORE_TAG);
+                }
                 stack.getLast().flushText();
                 if (speculative && !profile.isPoisoned(TemplateProfile.POISON_TAG_SPECULATION)) {
                     stack.getLast().children.add(new IrPreProcessPlain(open));
@@ -928,7 +1002,9 @@ final class TemplateJitCompiler {
             }
 
             if (snap.kind() == TagSiteProfile.KIND_FLEX_LEAF) {
-                if (hasUnclosedTagStart(stack.getLast().pendingText)) return false;
+                if (hasUnclosedTagStart(stack.getLast().pendingText)) {
+                    return reject(rejectOut, JitRejectReason.UNCLOSED_ANGLE_BEFORE_TAG);
+                }
                 stack.getLast().flushText();
                 stack.getLast().children.add(new IrFlexLeaf(open, Component.text(open.raw)));
                 return true;
@@ -944,7 +1020,9 @@ final class TemplateJitCompiler {
                     || snap.kind() == TagSiteProfile.KIND_PREPROCESS_CONST_GRADIENT
                     || snap.kind() == TagSiteProfile.KIND_PREPROCESS_VAR_FRAME)
                     && !profile.isPoisoned(TemplateProfile.POISON_PREPROCESS_STYLE)) {
-                if (hasUnclosedTagStart(stack.getLast().pendingText)) return false;
+                if (hasUnclosedTagStart(stack.getLast().pendingText)) {
+                    return reject(rejectOut, JitRejectReason.UNCLOSED_ANGLE_BEFORE_TAG);
+                }
                 stack.getLast().flushText();
 
                 boolean canConstStyle = speculative
@@ -965,7 +1043,7 @@ final class TemplateJitCompiler {
                     if (expanded.ops.size() != 1
                             || !(expanded.ops.getFirst() instanceof OpenTagOp expOpen)
                             || expOpen.standardTag == null) {
-                        return false;
+                        return reject(rejectOut, JitRejectReason.UNSUPPORTED_SITE_KIND);
                     }
                     IrPreProcessFrame spec = new IrPreProcessFrame(
                             open,
@@ -995,16 +1073,25 @@ final class TemplateJitCompiler {
                 if (speculative && !profile.isPoisoned(TemplateProfile.POISON_TAG_SPECULATION)) {
                     stack.getLast().children.add(new IrUnresolvedGuard(open, Component.text(open.raw)));
                 } else {
-                    if (hasUnclosedTagStart(stack.getLast().pendingText)) return false;
+                    if (hasUnclosedTagStart(stack.getLast().pendingText)) {
+                        return reject(rejectOut, JitRejectReason.UNCLOSED_ANGLE_BEFORE_TAG);
+                    }
                     stack.getLast().children.add(new IrFlexLeaf(open, Component.text(open.raw)));
                 }
                 return true;
             }
 
-            return false;
+            if (snap.kind() == TagSiteProfile.KIND_STANDARD && open.standardTag != null) {
+                return reject(rejectOut, JitRejectReason.UNSUPPORTED_STANDARD_TAG);
+            }
+            return reject(rejectOut, snap.kind() == TagSiteProfile.KIND_POLY
+                    ? JitRejectReason.POLY_SITE
+                    : JitRejectReason.UNSUPPORTED_SITE_KIND);
         }
 
-        private static boolean lowerCloseTag(@NonNull CloseTagOp close, @NonNull List<StackFrame> stack) {
+        private static boolean lowerCloseTag(@NonNull CloseTagOp close,
+                                             @NonNull List<StackFrame> stack,
+                                             @Nullable JitRejectReason @NonNull [] rejectOut) {
             if (close.standardTag() == null) {
                 for (int i = stack.size() - 1; i >= 1; i--) {
                     StackFrame frame = stack.get(i);
@@ -1012,7 +1099,7 @@ final class TemplateJitCompiler {
                         frame.forbiddenCloseNames.add(close.name());
                     }
                     if (close.name().equals(frame.name)) {
-                        return false;
+                        return reject(rejectOut, JitRejectReason.CUSTOM_MATCHING_CLOSE);
                     }
                 }
                 stack.getLast().flushText();
