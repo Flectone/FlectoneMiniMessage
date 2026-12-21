@@ -3,8 +3,6 @@ package net.flectone.minimessage;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
-import java.util.concurrent.ConcurrentHashMap;
-
 /**
  * Pluggable cache for compiled templates.
  *
@@ -75,31 +73,25 @@ public interface TemplateCache {
 
     final class BoundedMapCache implements TemplateCache {
 
-        private final ConcurrentHashMap<String, CompiledTemplate> map;
-        private final int maxSize;
+        private final BoundedCache<String, CompiledTemplate> cache;
 
         private BoundedMapCache(int maxSize) {
-            this.maxSize = maxSize;
-            this.map = new ConcurrentHashMap<>(Math.min(maxSize, 256));
+            this.cache = new BoundedCache<>(maxSize, 256);
         }
 
         @Override
         public @Nullable CompiledTemplate getIfPresent(@NonNull String key) {
-            return map.get(key);
+            return cache.get(key);
         }
 
         @Override
         public void put(@NonNull String key, @NonNull CompiledTemplate value) {
-            if (map.size() >= maxSize) {
-                map.clear();
-            }
-
-            map.put(key, value);
+            cache.put(key, value);
         }
 
         @Override
         public void invalidateAll() {
-            map.clear();
+            cache.clear();
         }
 
     }

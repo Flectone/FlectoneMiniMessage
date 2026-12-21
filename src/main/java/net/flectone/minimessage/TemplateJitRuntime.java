@@ -267,10 +267,10 @@ final class TemplateJitRuntime {
             return false;
         }
 
-        FlectoneMiniMessage.ResolverSlot slot = engine.resolverSlot();
-        TagResolver prevBase = slot.base();
-        TagResolver prevExtra = slot.extra();
-        slot.set(engine.defaultTags(), extraResolver);
+        Object[] slot = AdventureContextBridge.slot();
+        TagResolver prevBase = AdventureContextBridge.base(slot);
+        TagResolver prevExtra = AdventureContextBridge.extra(slot);
+        AdventureContextBridge.set(slot, engine.defaultTags(), extraResolver);
         try {
             Tag tag = triggerOp.arguments.isEmpty()
                     ? resolveZeroArg(engine, extraResolver, triggerOp.name)
@@ -283,7 +283,7 @@ final class TemplateJitRuntime {
             }
             return false;
         } finally {
-            slot.set(prevBase, prevExtra);
+            AdventureContextBridge.set(slot, prevBase, prevExtra);
         }
     }
 
@@ -662,11 +662,7 @@ final class TemplateJitRuntime {
                                    @NonNull TagResolver extraResolver,
                                    @NonNull RenderOptions options,
                                    @NonNull TrapReason reason) {
-        TemplateProfile profile = template.profile();
-        if (profile != null && profile.recordTrap(reason, engine)) {
-            profile.deoptimizeToConservative(engine);
-        }
-        return engine.deserializeAfterTrap(template, extraResolver, options, reason);
+        return engine.handleTrap(template, extraResolver, options, reason);
     }
 
     // ---- Exact Frame.addChild + Frame.build equivalents (zero-ArrayList fast paths) ----

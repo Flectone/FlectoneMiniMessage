@@ -20,14 +20,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Function;
 
 /**
- * Runtime profiling data and deoptimization state (analogous to HotSpot's {@code MethodData})
- * attached lazily to hot {@link CompiledTemplate} instances.
+ * Lock-free runtime profiling slot and epoch-guarded deoptimization state machine
+ * (analogous to HotSpot's {@code MethodData}) owned by {@link EngineResources} for each hot template.
+ *
+ * <p>All tier/poison/runner/compile transitions execute via pure CAS over the sealed
+ * {@link ExecutionState} ADT and return outcome descriptors so external side effects
+ * (metrics, compile queue submission) run strictly outside CAS loops.</p>
  */
 final class TemplateProfile {
 
@@ -44,19 +48,22 @@ final class TemplateProfile {
     private static final StandardTag[] EMPTY_STD_TAGS = new StandardTag[0];
     private static final Object MULTIPLE_RUN_CLICK_HANDLERS = new Object();
 
-    private record ProfileState(
-            @NonNull JitTier tier,
-            boolean compileInFlight,
-            int recompileCount,
-            int poisonMask,
-            @Nullable JitRunner activeRunner,
-            @Nullable JitRunner conservativeRunner
-    ) {
-        static final ProfileState INITIAL =
-                new ProfileState(JitTier.INTERPRETER, false, 0, 0, null, null);
+    private record TrapWindow(int total, int burst, long lastFastMark) {
     }
 
-    private final @NonNull CompiledTemplate template;
+    record CompileRequest(int epoch, @NonNull ProfileSnapshot snapshot, boolean speculative) {
+    }
+
+    record TrapOutcome(
+            boolean poisonedNow,
+            boolean deoptTier2ToTier1,
+            boolean deoptToPermanent,
+            boolean tier1Bailout,
+            boolean needsConservativeRecompile
+    ) {
+        static final TrapOutcome NONE = new TrapOutcome(false, false, false, false, false);
+    }
+
     private final int requiredStandardMask;
     private final String @NonNull [] requiredStandardNames;
     private final StandardTag @NonNull [] requiredStandardTags;
@@ -67,23 +74,25 @@ final class TemplateProfile {
     private final int totalOpCount;
     private final TagSiteProfile @NonNull [] sites;
 
-    // Lock-free profiling, lifecycle, trap, and diagnostic state
+    // Monotonic warmup & execution counters (fastExecutions is strictly monotonic, never reset)
     private final AtomicInteger invocations = new AtomicInteger();
     private final AtomicInteger fallbackHits = new AtomicInteger();
-    private final AtomicReference<ProfileState> state = new AtomicReference<>(ProfileState.INITIAL);
+    private final LongAdder fastExecutions = new LongAdder();
     private final AtomicBoolean sawPreserveOpenColorTags = new AtomicBoolean(false);
     private final AtomicReference<@Nullable Object> runClickHandler = new AtomicReference<>();
     private final AtomicBoolean featuresRecorded = new AtomicBoolean(false);
-    private final LongAdder fastExecutions = new LongAdder();
-    private final LongAdder fastSinceLastTrap = new LongAdder();
+
+    // Single-source-of-truth sealed JIT lifecycle & per-reason trap windows
+    private final AtomicReference<ExecutionState> state = new AtomicReference<>(ExecutionState.Profiling.INITIAL);
     private final AtomicInteger trapCount = new AtomicInteger();
-    private final AtomicIntegerArray reasonTraps = new AtomicIntegerArray(TrapReason.values().length);
-    private final AtomicIntegerArray burstTraps = new AtomicIntegerArray(TrapReason.values().length);
+    private final AtomicReferenceArray<@Nullable TrapWindow> trapWindows =
+            new AtomicReferenceArray<>(TrapReason.values().length);
+
+    // Diagnostic fields written solely by the single background compiler thread
     private volatile @Nullable Throwable lastCompileError;
     private volatile @Nullable String lastRejectReason;
 
     TemplateProfile(@NonNull CompiledTemplate template) {
-        this.template = template;
         int[] counters = new int[3]; // [0]=siteCount, [1]=opCount, [2]=mask
         boolean[] flags = new boolean[]{true, false, false, false}; // [0]=staticOnly, [1]=hasRunCmd, [2]=hasColorizer, [3]=hasStrayClose
         Map<String, StandardTag> stdEntries = new LinkedHashMap<>(4);
@@ -160,48 +169,24 @@ final class TemplateProfile {
         }
     }
 
-    int requiredStandardMask() { return requiredStandardMask; }
-    String @NonNull [] requiredStandardNames() { return requiredStandardNames; }
-    StandardTag @NonNull [] requiredStandardTags() { return requiredStandardTags; }
-    boolean staticallyStandardOnly() { return staticallyStandardOnly; }
-    boolean hasRunCommandClick() { return hasRunCommandClick; }
-    boolean hasColorizerTag() { return hasColorizerTag; }
-    boolean hasStrayCloseSensitiveTags() { return hasStrayCloseSensitiveTags; }
     int totalOpCount() { return totalOpCount; }
     TagSiteProfile @NonNull [] sites() { return sites; }
+    @Nullable JitRunner runner() { return state.get().runner; }
     @NonNull JitTier tier() { return state.get().tier(); }
     int trapCount() { return trapCount.get(); }
-    int recompileCount() { return state.get().recompileCount(); }
-    int poisonMask() { return state.get().poisonMask(); }
+    int recompileCount() { return state.get().recompileCount; }
+    int poisonMask() { return state.get().poisonMask; }
     boolean isCompileInFlight() { return state.get().compileInFlight(); }
-    boolean sawPreserveOpenColorTags() { return sawPreserveOpenColorTags.get(); }
-
-    @SuppressWarnings("unchecked")
-    @Nullable Function<String, ClickEvent<?>> observedRunClickHandler() {
-        Object h = runClickHandler.get();
-        return h == null || h == MULTIPLE_RUN_CLICK_HANDLERS ? null : (Function<String, ClickEvent<?>>) h;
-    }
-
-    boolean multipleRunClickHandlers() { return runClickHandler.get() == MULTIPLE_RUN_CLICK_HANDLERS; }
+    boolean isPoisoned(int bit) { return state.get().isPoisoned(bit); }
     @Nullable Throwable lastCompileError() { return lastCompileError; }
     @Nullable String lastRejectReason() { return lastRejectReason; }
 
     void setLastCompileError(@Nullable Throwable error) { lastCompileError = error; }
     void setLastRejectReason(@Nullable String reason) { lastRejectReason = reason; }
 
-    void setCompileInFlight(boolean value) {
-        while (true) {
-            ProfileState cur = state.get();
-            if (cur.compileInFlight() == value) {
-                return;
-            }
-            ProfileState next = new ProfileState(
-                    cur.tier(), value, cur.recompileCount(), cur.poisonMask(),
-                    cur.activeRunner(), cur.conservativeRunner());
-            if (state.compareAndSet(cur, next)) {
-                return;
-            }
-        }
+    boolean shouldSpeculate(boolean defaultSpeculative) {
+        ExecutionState s = state.get();
+        return defaultSpeculative && s.poisonMask == 0 && s.recompileCount == 0;
     }
 
     boolean tryClaimFeaturesRecorded() {
@@ -218,7 +203,6 @@ final class TemplateProfile {
 
     void recordFastExecution() {
         fastExecutions.increment();
-        fastSinceLastTrap.increment();
     }
 
     @Nullable TagSiteProfile site(int siteIndex) {
@@ -251,222 +235,247 @@ final class TemplateProfile {
         }
     }
 
-    boolean isPoisoned(int bit) {
-        return (state.get().poisonMask() & bit) != 0;
+    @SuppressWarnings("unchecked")
+    private @Nullable Function<String, ClickEvent<?>> monomorphicRunClickHandler() {
+        Object h = runClickHandler.get();
+        return h == null || h == MULTIPLE_RUN_CLICK_HANDLERS ? null : (Function<String, ClickEvent<?>>) h;
     }
 
-    private void syncJitRunner() {
+    private @NonNull ProfileSnapshot captureSnapshot(@NonNull ExecutionState cur) {
+        ProfileSnapshot.SiteSnapshot[] siteSnapshots = new ProfileSnapshot.SiteSnapshot[sites.length];
+        for (int i = 0; i < sites.length; i++) {
+            TagSiteProfile site = sites[i];
+            siteSnapshots[i] = new ProfileSnapshot.SiteSnapshot(
+                    site.snapshot(),
+                    site.clickArgHadPreProcess(),
+                    site.standardTagWasShadowed()
+            );
+        }
+        return new ProfileSnapshot(
+                requiredStandardMask,
+                requiredStandardNames,
+                requiredStandardTags,
+                staticallyStandardOnly,
+                hasRunCommandClick,
+                hasColorizerTag,
+                hasStrayCloseSensitiveTags,
+                totalOpCount,
+                cur.poisonMask,
+                cur.recompileCount,
+                sawPreserveOpenColorTags.get(),
+                monomorphicRunClickHandler(),
+                siteSnapshots
+        );
+    }
+
+    /**
+     * Atomically claims an in-flight compilation slot from {@link ExecutionState.Profiling}
+     * and captures a consistent {@link ProfileSnapshot} bound to the current epoch.
+     */
+    @Nullable CompileRequest tryClaimCompile(int maxRecompiles, boolean speculative) {
         while (true) {
-            ProfileState latest = state.get();
-            template.setJitRunner(latest.activeRunner());
-            if (state.get() == latest) {
+            ExecutionState cur = state.get();
+            if (!(cur instanceof ExecutionState.Profiling p) || p.compileInFlight) {
+                return null;
+            }
+            if (p.recompileCount >= maxRecompiles) {
+                ExecutionState next = new ExecutionState.PermanentDeopt(
+                        p.epoch + 1, p.poisonMask, p.recompileCount);
+                if (state.compareAndSet(cur, next)) {
+                    return null;
+                }
+                continue;
+            }
+            ExecutionState next = new ExecutionState.Profiling(
+                    p.epoch, p.poisonMask, p.recompileCount, true, p.conservativeBackup);
+            if (state.compareAndSet(cur, next)) {
+                return new CompileRequest(p.epoch, captureSnapshot(p), speculative);
+            }
+        }
+    }
+
+    /**
+     * Releases an in-flight claim when a compile job was rejected (queue full, active class cap, or close),
+     * only if the epoch still matches.
+     */
+    void onCompileRejected(int expectedEpoch) {
+        while (true) {
+            ExecutionState cur = state.get();
+            if (!(cur instanceof ExecutionState.Profiling p)
+                    || p.epoch != expectedEpoch
+                    || !p.compileInFlight) {
+                return;
+            }
+            ExecutionState next = new ExecutionState.Profiling(
+                    p.epoch, p.poisonMask, p.recompileCount, false, p.conservativeBackup);
+            if (state.compareAndSet(cur, next)) {
                 return;
             }
         }
     }
 
-    private boolean trySetPoisonBit(int bit) {
+    /**
+     * Marks the slot permanently deoptimized when the template exceeds {@code jitMaxOps}.
+     */
+    boolean markTooManyOpsPermanent() {
         while (true) {
-            ProfileState cur = state.get();
-            if ((cur.poisonMask() & bit) != 0) {
+            ExecutionState cur = state.get();
+            if (!(cur instanceof ExecutionState.Profiling p)) {
                 return false;
             }
-            ProfileState next = new ProfileState(
-                    cur.tier(), cur.compileInFlight(), cur.recompileCount(), cur.poisonMask() | bit,
-                    cur.activeRunner(), cur.conservativeRunner());
+            ExecutionState next = new ExecutionState.PermanentDeopt(
+                    p.epoch + 1, p.poisonMask, p.recompileCount);
             if (state.compareAndSet(cur, next)) {
-                return true;
-            }
-        }
-    }
-
-    private boolean tryDeoptTier1ToPermanent() {
-        while (true) {
-            ProfileState cur = state.get();
-            if (cur.tier() != JitTier.TIER1_CONSERVATIVE) {
-                return false;
-            }
-            ProfileState next = new ProfileState(
-                    JitTier.DEOPT_PERMANENT, cur.compileInFlight(), cur.recompileCount(), cur.poisonMask(),
-                    null, cur.conservativeRunner());
-            if (state.compareAndSet(cur, next)) {
-                syncJitRunner();
                 return true;
             }
         }
     }
 
     /**
-     * Records a trap event and returns {@code true} if the assumption crossed its poison threshold
-     * (either via burst or sustained trap rate >= 5% for ratio-gated guards) and the template
-     * should be deoptimized / recompiled to a more conservative tier.
+     * Marks a claimed compile as permanently deoptimized (reject, bytecode too large, or Janino error),
+     * only if the epoch still matches so concurrent {@code FallbackDirect} installs are never clobbered.
      */
-    boolean recordTrap(@NonNull TrapReason reason, @NonNull FlectoneMiniMessage engine) {
-        trapCount.incrementAndGet();
-        int ord = reason.ordinal();
-        int count = reasonTraps.incrementAndGet(ord);
-        long sinceLast = fastSinceLastTrap.sumThenReset();
-        long totalFast = fastExecutions.sum();
-        boolean collectMetrics = engine.metricsEnabled();
-
-        if (isPoisoned(reason.poisonBit)) {
-            if (collectMetrics) {
-                engine.metrics().recordTrap(reason, false);
-            }
-            if (count >= 8
-                    && (long) count * 10L >= totalFast
-                    && tryDeoptTier1ToPermanent()) {
-                if (collectMetrics) {
-                    engine.metrics().recordDeoptToPermanent(template, this, true);
-                }
-            }
-            return false;
-        }
-
-        if (!reason.ratioGated) {
-            if (count >= reason.poisonThreshold && trySetPoisonBit(reason.poisonBit)) {
-                if (collectMetrics) {
-                    engine.metrics().recordTrap(reason, true);
-                }
-                return true;
-            }
-            if (collectMetrics) {
-                engine.metrics().recordTrap(reason, false);
-            }
-            return false;
-        }
-
-        int burst;
-        if (sinceLast < 5L) {
-            burst = burstTraps.incrementAndGet(ord);
-        } else {
-            burstTraps.set(ord, 1);
-            burst = 1;
-        }
-
-        boolean isBurst = burst >= reason.poisonThreshold;
-        boolean isHighRate = count >= reason.poisonThreshold && (long) count * 20L >= totalFast;
-        if ((isBurst || isHighRate) && trySetPoisonBit(reason.poisonBit)) {
-            if (collectMetrics) {
-                engine.metrics().recordTrap(reason, true);
-            }
-            return true;
-        }
-        if (collectMetrics) {
-            engine.metrics().recordTrap(reason, false);
-        }
-        return false;
-    }
-
-    boolean tryClaimRecompile(int maxRecompiles) {
+    boolean markPermanentDeopt(int expectedEpoch) {
         while (true) {
-            ProfileState cur = state.get();
-            if (cur.compileInFlight() || cur.tier() == JitTier.DEOPT_PERMANENT) {
+            ExecutionState cur = state.get();
+            if (!(cur instanceof ExecutionState.Profiling p) || p.epoch != expectedEpoch) {
                 return false;
             }
-            if (cur.recompileCount() >= maxRecompiles) {
-                ProfileState next = new ProfileState(
-                        JitTier.DEOPT_PERMANENT, false, cur.recompileCount(), cur.poisonMask(),
-                        null, cur.conservativeRunner());
-                if (state.compareAndSet(cur, next)) {
-                    syncJitRunner();
-                    return false;
-                }
-                continue;
-            }
-            ProfileState next = new ProfileState(
-                    cur.tier(), true, cur.recompileCount(), cur.poisonMask(),
-                    cur.activeRunner(), cur.conservativeRunner());
+            ExecutionState next = new ExecutionState.PermanentDeopt(
+                    p.epoch + 1, p.poisonMask, p.recompileCount);
             if (state.compareAndSet(cur, next)) {
                 return true;
             }
         }
     }
 
-    void finishCompile(@Nullable JitRunner runner, @NonNull JitTier newTier) {
+    /**
+     * Installs a newly compiled runner iff the slot is still in the matching compile epoch.
+     */
+    boolean tryInstall(int expectedEpoch, @NonNull JitRunner runner, @NonNull JitTier targetTier) {
+        long baseline = fastExecutions.sum();
         while (true) {
-            ProfileState cur = state.get();
-            ProfileState next;
-            if (runner == null) {
-                next = new ProfileState(
-                        JitTier.DEOPT_PERMANENT, false, cur.recompileCount(), cur.poisonMask(),
-                        null, cur.conservativeRunner());
-            } else {
-                JitRunner conservative = newTier == JitTier.TIER1_CONSERVATIVE ? runner : cur.conservativeRunner();
-                next = new ProfileState(
-                        newTier, false, cur.recompileCount() + 1, cur.poisonMask(),
-                        runner, conservative);
+            ExecutionState cur = state.get();
+            if (!(cur instanceof ExecutionState.Profiling p) || p.epoch != expectedEpoch) {
+                return false;
             }
+            ExecutionState next = targetTier == JitTier.TIER1_CONSERVATIVE
+                    ? new ExecutionState.Tier1(p.epoch + 1, p.poisonMask, p.recompileCount + 1, baseline, runner)
+                    : new ExecutionState.Tier2(p.epoch + 1, p.poisonMask, p.recompileCount + 1, baseline, runner, p.conservativeBackup);
             if (state.compareAndSet(cur, next)) {
-                if (runner != null) {
-                    fastExecutions.reset();
-                    fastSinceLastTrap.reset();
-                }
-                syncJitRunner();
-                return;
+                return true;
             }
         }
     }
 
+    /**
+     * Installs a direct Adventure fallback runner and advances the epoch so any stale in-flight
+     * compile cannot overwrite it.
+     */
     boolean installFallbackDirect(@NonNull JitRunner runner) {
         while (true) {
-            ProfileState cur = state.get();
-            if (cur.activeRunner() != null || (cur.poisonMask() & POISON_FALLBACK_DIRECT) != 0) {
+            ExecutionState cur = state.get();
+            if (cur.runner != null
+                    || cur.isPoisoned(POISON_FALLBACK_DIRECT)
+                    || cur instanceof ExecutionState.PermanentDeopt) {
                 return false;
             }
-            ProfileState next = new ProfileState(
-                    JitTier.FALLBACK_DIRECT, cur.compileInFlight(), cur.recompileCount(), cur.poisonMask(),
-                    runner, cur.conservativeRunner());
+            ExecutionState next = new ExecutionState.FallbackDirect(
+                    cur.epoch + 1, cur.poisonMask, cur.recompileCount, runner);
             if (state.compareAndSet(cur, next)) {
-                syncJitRunner();
                 return true;
             }
         }
     }
 
-    void deoptimizeToConservative(@NonNull FlectoneMiniMessage engine) {
-        int maxRecompiles = engine.properties().jitMaxRecompiles();
+    /**
+     * Records a trap event and atomically performs any triggered poison + deoptimization transition
+     * in a single CAS, returning an immutable {@link TrapOutcome} for external side effects.
+     */
+    @NonNull TrapOutcome recordTrap(@NonNull TrapReason reason, int maxRecompiles) {
+        trapCount.incrementAndGet();
+        long nowFast = fastExecutions.sum();
+        int ord = reason.ordinal();
+        TrapWindow updated = trapWindows.updateAndGet(ord, prev -> {
+            long sinceLast = prev == null ? Long.MAX_VALUE : Math.max(0L, nowFast - prev.lastFastMark());
+            int nextTotal = (prev == null ? 0 : prev.total()) + 1;
+            int nextBurst = (prev != null && sinceLast < 5L) ? prev.burst() + 1 : 1;
+            return new TrapWindow(nextTotal, nextBurst, nowFast);
+        });
+
+        ExecutionState cur = state.get();
+        long totalFast = Math.max(0L, nowFast - cur.fastBaseline);
+
+        if (cur.isPoisoned(reason.poisonBit)) {
+            if (cur instanceof ExecutionState.Tier1
+                    && updated.total() >= 8
+                    && (long) updated.total() * 10L >= totalFast
+                    && tryDeoptTier1ToPermanent()) {
+                return new TrapOutcome(false, false, true, true, false);
+            }
+            return TrapOutcome.NONE;
+        }
+
+        boolean crossed;
+        if (!reason.ratioGated) {
+            crossed = updated.total() >= reason.poisonThreshold;
+        } else {
+            boolean isBurst = updated.burst() >= reason.poisonThreshold;
+            boolean isHighRate = updated.total() >= reason.poisonThreshold
+                    && (long) updated.total() * 20L >= totalFast;
+            crossed = isBurst || isHighRate;
+        }
+
+        if (!crossed) {
+            return TrapOutcome.NONE;
+        }
+
         while (true) {
-            ProfileState cur = state.get();
-            if (cur.tier() == JitTier.DEOPT_PERMANENT) {
-                return;
+            ExecutionState s = state.get();
+            if (s.isPoisoned(reason.poisonBit)) {
+                return TrapOutcome.NONE;
             }
-            JitRunner conservative = cur.conservativeRunner();
-            if (conservative != null && cur.tier() == JitTier.TIER2_SPECULATIVE) {
-                ProfileState next = new ProfileState(
-                        JitTier.TIER1_CONSERVATIVE, cur.compileInFlight(), cur.recompileCount(), cur.poisonMask(),
-                        conservative, conservative);
-                if (state.compareAndSet(cur, next)) {
-                    fastExecutions.reset();
-                    fastSinceLastTrap.reset();
-                    syncJitRunner();
-                    if (engine.metricsEnabled()) {
-                        engine.metrics().recordDeoptTier2ToTier1();
-                    }
-                    return;
+            int newPoison = s.poisonMask | reason.poisonBit;
+            if (s instanceof ExecutionState.PermanentDeopt) {
+                ExecutionState next = new ExecutionState.PermanentDeopt(s.epoch + 1, newPoison, s.recompileCount);
+                if (state.compareAndSet(s, next)) {
+                    return new TrapOutcome(true, false, false, false, false);
                 }
                 continue;
             }
-            if (cur.recompileCount() >= maxRecompiles) {
-                ProfileState next = new ProfileState(
-                        JitTier.DEOPT_PERMANENT, cur.compileInFlight(), cur.recompileCount(), cur.poisonMask(),
-                        null, cur.conservativeRunner());
-                if (state.compareAndSet(cur, next)) {
-                    syncJitRunner();
-                    if (engine.metricsEnabled()) {
-                        engine.metrics().recordDeoptToPermanent(template, this, false);
-                    }
-                    return;
+            if (s instanceof ExecutionState.Tier2 t2 && t2.conservativeBackup != null) {
+                ExecutionState next = new ExecutionState.Tier1(
+                        s.epoch + 1, newPoison, s.recompileCount, nowFast, t2.conservativeBackup);
+                if (state.compareAndSet(s, next)) {
+                    return new TrapOutcome(true, true, false, false, false);
                 }
                 continue;
             }
-            ProfileState next = new ProfileState(
-                    JitTier.INTERPRETER, cur.compileInFlight(), cur.recompileCount(), cur.poisonMask(),
-                    null, cur.conservativeRunner());
+            if (s.recompileCount >= maxRecompiles) {
+                ExecutionState next = new ExecutionState.PermanentDeopt(s.epoch + 1, newPoison, s.recompileCount);
+                if (state.compareAndSet(s, next)) {
+                    return new TrapOutcome(true, false, true, false, false);
+                }
+                continue;
+            }
+            ExecutionState next = new ExecutionState.Profiling(
+                    s.epoch + 1, newPoison, s.recompileCount, false, s.conservativeBackup());
+            if (state.compareAndSet(s, next)) {
+                return new TrapOutcome(true, false, false, false, true);
+            }
+        }
+    }
+
+    private boolean tryDeoptTier1ToPermanent() {
+        while (true) {
+            ExecutionState cur = state.get();
+            if (!(cur instanceof ExecutionState.Tier1)) {
+                return false;
+            }
+            ExecutionState next = new ExecutionState.PermanentDeopt(
+                    cur.epoch + 1, cur.poisonMask, cur.recompileCount);
             if (state.compareAndSet(cur, next)) {
-                syncJitRunner();
-                engine.enqueueJitCompile(template, this, false);
-                return;
+                return true;
             }
         }
     }

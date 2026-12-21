@@ -34,7 +34,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 /**
@@ -45,8 +44,7 @@ final class TemplateCompiler {
     private static final Style SHADOW_NONE = Style.style(ShadowColor.none());
 
     private final int maxHoverCompileDepth;
-    private final int maxColorCacheSize;
-    private final @Nullable ConcurrentHashMap<String, TextColor> colorCache;
+    private final @Nullable BoundedCache<String, TextColor> colorCache;
 
     private enum LexState {
         NORMAL, TAG, QUOTED
@@ -54,8 +52,8 @@ final class TemplateCompiler {
 
     TemplateCompiler(@NonNull FlectoneMiniMessageProperties props) {
         this.maxHoverCompileDepth = props.maxHoverCompileDepth();
-        this.maxColorCacheSize = props.colorCacheSize();
-        this.colorCache = maxColorCacheSize > 0 ? new ConcurrentHashMap<>(64) : null;
+        int maxColorCacheSize = props.colorCacheSize();
+        this.colorCache = maxColorCacheSize > 0 ? new BoundedCache<>(maxColorCacheSize, 64) : null;
     }
 
     void clearColorCache() {
@@ -614,7 +612,7 @@ final class TemplateCompiler {
     @Nullable TextColor parseColor(@NonNull String value) {
         if (value.isEmpty()) return null;
 
-        ConcurrentHashMap<String, TextColor> cache = this.colorCache;
+        BoundedCache<String, TextColor> cache = this.colorCache;
         if (cache != null) {
             TextColor cached = cache.get(value);
             if (cached != null) return cached;
@@ -630,10 +628,6 @@ final class TemplateCompiler {
         }
 
         if (color != null && cache != null) {
-            if (cache.size() >= maxColorCacheSize) {
-                cache.clear();
-            }
-
             cache.put(value, color);
         }
 

@@ -20,7 +20,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -72,6 +71,9 @@ public final class CompiledTemplate {
         }
     };
 
+    record BoundSlot(@NonNull Object ownerToken, @NonNull TemplateProfile profile) {
+    }
+
     @Getter
     @Accessors(fluent = true)
     private final @NonNull String source;
@@ -80,8 +82,7 @@ public final class CompiledTemplate {
     private final @NonNull Set<String> presentTags;
 
     private final AtomicInteger hits = new AtomicInteger();
-    private final AtomicReference<@Nullable TemplateProfile> profile = new AtomicReference<>();
-    private volatile @Nullable JitRunner jitRunner;
+    private volatile @Nullable BoundSlot boundSlot;
 
     CompiledTemplate(@NonNull String source,
                      @Nullable Component plainComponent,
@@ -105,23 +106,22 @@ public final class CompiledTemplate {
         return hits.incrementAndGet();
     }
 
+    @Nullable BoundSlot boundSlot() {
+        return boundSlot;
+    }
+
+    void bindSlot(@NonNull BoundSlot slot) {
+        this.boundSlot = slot;
+    }
+
     @Nullable TemplateProfile profile() {
-        return profile.get();
+        BoundSlot slot = this.boundSlot;
+        return slot != null ? slot.profile() : null;
     }
 
     @Nullable JitRunner jitRunner() {
-        return jitRunner;
-    }
-
-    void setJitRunner(@Nullable JitRunner runner) {
-        this.jitRunner = runner;
-    }
-
-    @NonNull TemplateProfile getOrCreateProfile() {
-        TemplateProfile existing = this.profile.get();
-        if (existing != null) return existing;
-        TemplateProfile created = new TemplateProfile(this);
-        return this.profile.compareAndSet(null, created) ? created : this.profile.get();
+        BoundSlot slot = this.boundSlot;
+        return slot != null ? slot.profile().runner() : null;
     }
 
     /**

@@ -36,8 +36,6 @@ import org.jspecify.annotations.Nullable;
 import java.io.StringReader;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.lang.ref.Reference;
-import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -46,14 +44,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /**
@@ -84,257 +75,114 @@ final class TemplateJitCompiler {
     private static final AtomicLong CLASS_SEQ = new AtomicLong(1);
     private static final MethodHandles.Lookup PACKAGE_LOOKUP = MethodHandles.lookup();
     private static final MethodType NO_ARG_CTOR = MethodType.methodType(void.class);
-    private static final Object CLOSED = new Object();
-    private static final int WORKER_CREATED = 0;
-    private static final int WORKER_STARTING = 1;
-    private static final int WORKER_STARTED = 2;
-    private static final int WORKER_CANCELLED = 3;
 
     private final FlectoneMiniMessageProperties properties;
-    private final AtomicInteger activeJitClasses = new AtomicInteger(0);
-    private final ReferenceQueue<JitRunner> retiredRunners = new ReferenceQueue<>();
-    private final Set<WeakReference<JitRunner>> liveRefs = ConcurrentHashMap.newKeySet();
-    private final BlockingQueue<CompileTask> compileQueue;
-    private final AtomicReference<@Nullable Object> workerState = new AtomicReference<>();
-    // Confined strictly to the single active JIT worker thread; handoff across idle restarts
-    // is ordered by workerState CAS(slot1 -> null) -> CAS(null -> slot2) -> Thread.start().
+    private final HiddenClassTracker classTracker = new HiddenClassTracker();
+    private final JitWorkerPool workerPool;
+    // Confined strictly to the single active worker inside workerPool; JMM happens-before across
+    // idle thread expiry and respawn is guaranteed by ThreadPoolExecutor's internal ctl handoff.
     private final ClassLoaderIClassLoader iclassLoader =
             new ClassLoaderIClassLoader(TemplateJitCompiler.class.getClassLoader());
 
-    private final class WorkerSlot {
-        final Thread thread;
-        final AtomicInteger phase = new AtomicInteger(WORKER_CREATED);
-        final CountDownLatch startedLatch = new CountDownLatch(1);
-
-        WorkerSlot() {
-            Thread worker = Thread.ofPlatform()
-                    .daemon(true)
-                    .name("flectone-mm-jit")
-                    .unstarted(() -> workerLoop(this));
-            worker.setUncaughtExceptionHandler((t, e) -> {
-                // Never propagate background JIT errors
-            });
-            this.thread = worker;
-        }
-    }
-
     TemplateJitCompiler(@NonNull FlectoneMiniMessageProperties properties) {
         this.properties = properties;
-        this.compileQueue = new ArrayBlockingQueue<>(properties.jitQueueCapacity());
-    }
-
-    private record CompileTask(@Nullable FlectoneMiniMessage engine,
-                               @Nullable CompiledTemplate template,
-                               @Nullable TemplateProfile profile,
-                               boolean speculative,
-                               @Nullable CountDownLatch barrier) {
-    }
-
-    private void drainRetiredRunners() {
-        Reference<? extends JitRunner> ref;
-        while ((ref = retiredRunners.poll()) != null) {
-            if (liveRefs.remove(ref)) {
-                activeJitClasses.decrementAndGet();
-            }
-        }
-    }
-
-    private boolean isClosed() {
-        return workerState.get() == CLOSED;
-    }
-
-    private void drainQueueForClose() {
-        CompileTask task;
-        while ((task = compileQueue.poll()) != null) {
-            if (task.barrier != null) {
-                task.barrier.countDown();
-            }
-            if (task.profile != null) {
-                task.profile.setCompileInFlight(false);
-            }
-        }
-    }
-
-    private void ensureWorkerStarted() {
-        if (workerState.get() != null) {
-            return;
-        }
-        WorkerSlot slot = new WorkerSlot();
-        if (!workerState.compareAndSet(null, slot)) {
-            return;
-        }
-        if (slot.phase.compareAndSet(WORKER_CREATED, WORKER_STARTING)) {
-            try {
-                slot.thread.start();
-            } finally {
-                slot.phase.set(WORKER_STARTED);
-                slot.startedLatch.countDown();
-            }
-        }
+        this.workerPool = new JitWorkerPool(properties.jitQueueCapacity(), properties.jitWorkerIdleTimeoutSeconds());
     }
 
     int activeJitClassCount() {
-        drainRetiredRunners();
-        return activeJitClasses.get();
+        return classTracker.activeCount();
     }
 
     boolean isWorkerAlive() {
-        return workerState.get() instanceof WorkerSlot slot && slot.thread.isAlive();
+        return workerPool.isWorkerAlive();
     }
 
     void close() {
-        Object prev = workerState.getAndSet(CLOSED);
-        if (prev == CLOSED) {
-            return;
-        }
-        drainQueueForClose();
-        if (prev instanceof WorkerSlot slot) {
-            if (!slot.phase.compareAndSet(WORKER_CREATED, WORKER_CANCELLED)) {
-                if (slot.phase.get() == WORKER_STARTING) {
-                    try {
-                        slot.startedLatch.await(2000L, TimeUnit.MILLISECONDS);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
-                }
-                slot.thread.interrupt();
-                try {
-                    slot.thread.join(2000L);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        }
-        drainQueueForClose();
-        liveRefs.clear();
-        drainRetiredRunners();
-        activeJitClasses.set(0);
+        workerPool.close();
+        classTracker.clear();
     }
 
     void enqueueCompile(@NonNull FlectoneMiniMessage engine,
                         @NonNull CompiledTemplate template,
                         @NonNull TemplateProfile profile,
                         boolean speculative) {
-        if (isClosed()) {
+        if (workerPool.isClosed()) {
             return;
         }
         boolean collectMetrics = properties.metricsEnabled();
         if (profile.totalOpCount() > properties.jitMaxOps()) {
-            if (profile.tryClaimFeaturesRecorded() && collectMetrics) {
-                engine.metrics().recordProfileFeatures(template, profile);
+            if (profile.markTooManyOpsPermanent()) {
+                if (profile.tryClaimFeaturesRecorded() && collectMetrics) {
+                    engine.metrics().recordProfileFeatures(template, profile);
+                }
+                if (collectMetrics) {
+                    engine.metrics().recordReject(JitRejectReason.TOO_MANY_OPS, template, profile, 0);
+                    engine.metrics().recordDeoptToPermanent(template, profile, false);
+                }
             }
-            if (collectMetrics) {
-                engine.metrics().recordReject(JitRejectReason.TOO_MANY_OPS, template, profile, 0);
-                engine.metrics().recordDeoptToPermanent(template, profile, false);
-            }
-            profile.finishCompile(null, JitTier.DEOPT_PERMANENT);
             return;
         }
-        drainRetiredRunners();
-        if (activeJitClasses.get() >= properties.jitMaxActiveClasses()) {
+        if (classTracker.activeCount() >= properties.jitMaxActiveClasses()) {
             if (collectMetrics) {
                 engine.metrics().recordReject(JitRejectReason.ACTIVE_CLASS_CAP, template, profile, 0);
             }
             return;
         }
-        if (!profile.tryClaimRecompile(properties.jitMaxRecompiles())) {
+        TemplateProfile.CompileRequest req = profile.tryClaimCompile(
+                properties.jitMaxRecompiles(), speculative && properties.jitSpeculative());
+        if (req == null) {
             return;
         }
-        if (isClosed() || !compileQueue.offer(new CompileTask(engine, template, profile, speculative && properties.jitSpeculative(), null))) {
-            profile.setCompileInFlight(false);
-            if (!isClosed() && collectMetrics) {
+
+        WeakReference<TemplateProfile> profileRef = new WeakReference<>(profile);
+        int epoch = req.epoch();
+        JitWorkerPool.CancellableTask task = new JitWorkerPool.CancellableTask(
+                () -> {
+                    TemplateProfile live = profileRef.get();
+                    if (live != null && !workerPool.isClosed()) {
+                        compileAndInstall(engine, template, live, req);
+                    }
+                },
+                () -> {
+                    TemplateProfile live = profileRef.get();
+                    if (live != null) {
+                        live.onCompileRejected(epoch);
+                    }
+                }
+        );
+
+        if (!workerPool.submit(task)) {
+            if (!workerPool.isClosed() && collectMetrics) {
                 engine.metrics().recordReject(JitRejectReason.QUEUE_FULL, template, profile, 0);
             }
-            return;
-        }
-        ensureWorkerStarted();
-        if (isClosed()) {
-            drainQueueForClose();
         }
     }
 
     void awaitIdle(long timeoutMs) {
-        if (isClosed() || (workerState.get() == null && compileQueue.isEmpty())) {
-            return;
-        }
-        CountDownLatch latch = new CountDownLatch(1);
-        if (compileQueue.offer(new CompileTask(null, null, null, false, latch))) {
-            if (isClosed()) {
-                drainQueueForClose();
-                return;
-            }
-            ensureWorkerStarted();
-            if (isClosed()) {
-                drainQueueForClose();
-                return;
-            }
-            try {
-                latch.await(timeoutMs, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
-
-    private void workerLoop(@NonNull WorkerSlot slot) {
-        long idleTimeoutSeconds = properties.jitWorkerIdleTimeoutSeconds();
-        try {
-            while (!isClosed()) {
-                CompileTask task;
-                try {
-                    task = compileQueue.poll(idleTimeoutSeconds, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    break;
-                }
-                if (task == null) {
-                    if (!workerState.compareAndSet(slot, null)) {
-                        return;
-                    }
-                    if (!isClosed() && !compileQueue.isEmpty() && workerState.compareAndSet(null, slot)) {
-                        continue;
-                    }
-                    return;
-                }
-                try {
-                    if (task.barrier != null) {
-                        task.barrier.countDown();
-                        continue;
-                    }
-                    if (!isClosed() && task.engine != null && task.template != null && task.profile != null) {
-                        compileAndInstall(task.engine, task.template, task.profile, task.speculative);
-                    }
-                } catch (Throwable ignored) {
-                    // Keep background compiler alive regardless of any single template failure
-                }
-            }
-        } finally {
-            boolean released = workerState.compareAndSet(slot, null);
-            if (released && !isClosed() && !compileQueue.isEmpty() && !Thread.currentThread().isInterrupted()) {
-                ensureWorkerStarted();
-            }
-        }
+        workerPool.awaitIdle(timeoutMs);
     }
 
     private void compileAndInstall(@NonNull FlectoneMiniMessage engine,
                                    @NonNull CompiledTemplate template,
                                    @NonNull TemplateProfile profile,
-                                   boolean speculative) {
-        if (isClosed()) {
-            profile.setCompileInFlight(false);
+                                   TemplateProfile.@NonNull CompileRequest req) {
+        int epoch = req.epoch();
+        ProfileSnapshot snap = req.snapshot();
+        if (workerPool.isClosed()) {
+            profile.onCompileRejected(epoch);
             return;
         }
         boolean collectMetrics = properties.metricsEnabled();
-        speculative = speculative && properties.jitSpeculative();
+        boolean speculative = req.speculative() && properties.jitSpeculative();
         long startNanos = System.nanoTime();
-        boolean isDeoptRecompile = !speculative && profile.recompileCount() > 0;
+        boolean isDeoptRecompile = !speculative && snap.recompileCount > 0;
         try {
             if (profile.tryClaimFeaturesRecorded() && collectMetrics) {
                 engine.metrics().recordProfileFeatures(template, profile);
             }
 
-            drainRetiredRunners();
-            if (activeJitClasses.get() >= properties.jitMaxActiveClasses()) {
-                profile.setCompileInFlight(false);
+            if (classTracker.activeCount() >= properties.jitMaxActiveClasses()) {
+                profile.onCompileRejected(epoch);
                 if (collectMetrics) {
                     engine.metrics().recordReject(JitRejectReason.ACTIVE_CLASS_CAP, template, profile, 0);
                 }
@@ -346,44 +194,42 @@ final class TemplateJitCompiler {
 
             // Tier 2 Static Constant-Folded Specialization
             if (speculative
-                    && profile.staticallyStandardOnly()
-                    && !profile.hasRunCommandClick()
-                    && !profile.hasStrayCloseSensitiveTags()
-                    && !profile.sawPreserveOpenColorTags()
-                    && !profile.isPoisoned(TemplateProfile.POISON_STATIC_CONST)
-                    && !profile.isPoisoned(TemplateProfile.POISON_STANDARD_OWNERSHIP)) {
-                JitRunner staticRunner = compileStaticRunner(engine, template, profile, maxClassfileBytes, bytecodeBytesOut);
-                if (isClosed()) {
-                    profile.setCompileInFlight(false);
+                    && snap.staticallyStandardOnly
+                    && !snap.hasRunCommandClick
+                    && !snap.hasStrayCloseSensitiveTags
+                    && !snap.sawPreserveOpenColorTags
+                    && !snap.isPoisoned(TemplateProfile.POISON_STATIC_CONST)
+                    && !snap.isPoisoned(TemplateProfile.POISON_STANDARD_OWNERSHIP)) {
+                JitRunner staticRunner = compileStaticRunner(engine, template, profile, snap, maxClassfileBytes, bytecodeBytesOut);
+                if (workerPool.isClosed()) {
+                    profile.onCompileRejected(epoch);
                     return;
                 }
                 if (staticRunner != null) {
-                    if (collectMetrics) {
+                    if (profile.tryInstall(epoch, staticRunner, JitTier.TIER2_SPECULATIVE) && collectMetrics) {
                         engine.metrics().recordCompiled(true, JitTier.TIER2_SPECULATIVE, bytecodeBytesOut[0],
-                                profile.totalOpCount(), System.nanoTime() - startNanos);
+                                snap.totalOpCount, System.nanoTime() - startNanos);
                     }
-                    profile.finishCompile(staticRunner, JitTier.TIER2_SPECULATIVE);
                     return;
                 }
             }
 
             // Dynamic IR Partial Evaluation (Tier 2 speculative or Tier 1 conservative)
             JitRejectReason[] rejectOut = new JitRejectReason[1];
-            IrNode root = IrBuilder.build(engine.templateCompiler(), template, profile, speculative, rejectOut);
+            IrNode root = IrBuilder.build(engine.templateCompiler(), template, snap, speculative, rejectOut);
             if (root == null) {
                 if (speculative) {
                     rejectOut[0] = null;
-                    root = IrBuilder.build(engine.templateCompiler(), template, profile, false, rejectOut);
+                    root = IrBuilder.build(engine.templateCompiler(), template, snap, false, rejectOut);
                     speculative = false;
                 }
                 if (root == null) {
                     JitRejectReason reason = rejectOut[0] != null ? rejectOut[0] : JitRejectReason.UNSUPPORTED_SITE_KIND;
                     profile.setLastRejectReason(reason.name());
-                    if (collectMetrics) {
+                    if (profile.markPermanentDeopt(epoch) && collectMetrics) {
                         engine.metrics().recordReject(reason, template, profile, 0);
                         engine.metrics().recordDeoptToPermanent(template, profile, false);
                     }
-                    profile.finishCompile(null, JitTier.DEOPT_PERMANENT);
                     return;
                 }
             }
@@ -391,40 +237,39 @@ final class TemplateJitCompiler {
             IrNode folded = IrBuilder.fold(root);
             JitTier targetTier = speculative ? JitTier.TIER2_SPECULATIVE : JitTier.TIER1_CONSERVATIVE;
             bytecodeBytesOut[0] = 0;
-            JitRunner runner = compileDynamicRunner(engine, template, profile, folded, targetTier, maxClassfileBytes, bytecodeBytesOut);
-            if (isClosed()) {
-                profile.setCompileInFlight(false);
+            JitRunner runner = compileDynamicRunner(engine, template, profile, snap, folded, targetTier, maxClassfileBytes, bytecodeBytesOut);
+            if (workerPool.isClosed()) {
+                profile.onCompileRejected(epoch);
                 return;
             }
             if (runner == null) {
                 profile.setLastRejectReason(JitRejectReason.BYTECODE_TOO_LARGE.name());
-                if (collectMetrics) {
+                if (profile.markPermanentDeopt(epoch) && collectMetrics) {
                     engine.metrics().recordReject(JitRejectReason.BYTECODE_TOO_LARGE, template, profile, bytecodeBytesOut[0]);
                     engine.metrics().recordDeoptToPermanent(template, profile, false);
                 }
-            } else {
-                if (collectMetrics) {
-                    engine.metrics().recordCompiled(false, targetTier, bytecodeBytesOut[0],
-                            profile.totalOpCount(), System.nanoTime() - startNanos);
-                    if (isDeoptRecompile && targetTier == JitTier.TIER1_CONSERVATIVE) {
-                        engine.metrics().recordDeoptTier2ToTier1();
-                    }
+                return;
+            }
+            if (profile.tryInstall(epoch, runner, targetTier) && collectMetrics) {
+                engine.metrics().recordCompiled(false, targetTier, bytecodeBytesOut[0],
+                        snap.totalOpCount, System.nanoTime() - startNanos);
+                if (isDeoptRecompile && targetTier == JitTier.TIER1_CONSERVATIVE) {
+                    engine.metrics().recordDeoptTier2ToTier1();
                 }
             }
-            profile.finishCompile(runner, targetTier);
         } catch (Throwable t) {
             profile.setLastCompileError(t);
-            if (!isClosed() && collectMetrics) {
+            if (profile.markPermanentDeopt(epoch) && !workerPool.isClosed() && collectMetrics) {
                 engine.metrics().recordJaninoError(t, template, profile);
                 engine.metrics().recordDeoptToPermanent(template, profile, false);
             }
-            profile.finishCompile(null, JitTier.DEOPT_PERMANENT);
         }
     }
 
     private @Nullable JitRunner compileStaticRunner(@NonNull FlectoneMiniMessage engine,
                                                     @NonNull CompiledTemplate template,
                                                     @NonNull TemplateProfile profile,
+                                                    @NonNull ProfileSnapshot snap,
                                                     int maxClassfileBytes,
                                                     int[] bytecodeBytesOut) throws Throwable {
         Component prebuilt = new TemplateRenderer(
@@ -443,8 +288,8 @@ final class TemplateJitCompiler {
         int kResult = pool.add(TYPE_COMPONENT, prebuilt);
         int kTmpl = pool.add("CompiledTemplate", template);
         int kProf = pool.add("TemplateProfile", profile);
-        int kStdNames = pool.add("String[]", profile.requiredStandardNames());
-        int kStdTags = pool.add(TYPE_STANDARD_TAG_ARRAY, profile.requiredStandardTags());
+        int kStdNames = pool.add("String[]", snap.requiredStandardNames);
+        int kStdTags = pool.add(TYPE_STANDARD_TAG_ARRAY, snap.requiredStandardTags);
 
         StringBuilder src = new StringBuilder(640);
         src.append("package ").append(THIS_PACKAGE).append(";\n");
@@ -454,15 +299,15 @@ final class TemplateJitCompiler {
         src.append("public final class ").append(className).append(" implements JitRunner {\n");
         pool.emitDeclarations(src);
         src.append("  public Component render(FlectoneMiniMessage engine, TagResolver extraResolver, RenderOptions options) {\n");
-        if (profile.hasColorizerTag()) {
+        if (snap.hasColorizerTag) {
             src.append("    if (options.preserveOpenColorTags()) {\n");
             src.append("      return TemplateJitRuntime.trap(engine, K").append(kTmpl)
                     .append(", extraResolver, options, TrapReason.OPTIONS_HOOKS_PRESENT);\n");
             src.append("    }\n");
         }
-        if (profile.requiredStandardMask() != 0) {
+        if (snap.requiredStandardMask != 0) {
             src.append("    if (!TemplateJitRuntime.checkStandardTags(engine, extraResolver, ")
-                    .append(profile.requiredStandardMask()).append(", K").append(kStdNames).append(", K").append(kStdTags).append(")) {\n");
+                    .append(snap.requiredStandardMask).append(", K").append(kStdNames).append(", K").append(kStdTags).append(")) {\n");
             src.append("      return TemplateJitRuntime.trap(engine, K").append(kTmpl)
                     .append(", extraResolver, options, TrapReason.STATIC_GUARD_FAILED);\n");
             src.append("    }\n");
@@ -480,6 +325,7 @@ final class TemplateJitCompiler {
     private @Nullable JitRunner compileDynamicRunner(@NonNull FlectoneMiniMessage engine,
                                                      @NonNull CompiledTemplate template,
                                                      @NonNull TemplateProfile profile,
+                                                     @NonNull ProfileSnapshot snap,
                                                      @NonNull IrNode root,
                                                      @NonNull JitTier tier,
                                                      int maxClassfileBytes,
@@ -490,8 +336,8 @@ final class TemplateJitCompiler {
         int kProf = pool.add("TemplateProfile", profile);
 
         Map<String, StandardTag> reqStd = new LinkedHashMap<>();
-        String[] profReqNames = profile.requiredStandardNames();
-        StandardTag[] profReqTags = profile.requiredStandardTags();
+        String[] profReqNames = snap.requiredStandardNames;
+        StandardTag[] profReqTags = snap.requiredStandardTags;
         for (int i = 0; i < profReqNames.length; i++) {
             reqStd.put(profReqNames[i], profReqTags[i]);
         }
@@ -552,17 +398,17 @@ final class TemplateJitCompiler {
                 ? "engine.recordTier2DynamicRender();"
                 : "engine.recordTier1Render();";
         if (emitter.usesResolver) {
-            src.append("    FlectoneMiniMessage.ResolverSlot slot = engine.resolverSlot();\n");
-            src.append("    TagResolver prevBase = slot.base();\n");
-            src.append("    TagResolver prevExtra = slot.extra();\n");
-            src.append("    slot.set(engine.defaultTags(), extraResolver);\n");
+            src.append("    Object[] slot = AdventureContextBridge.slot();\n");
+            src.append("    TagResolver prevBase = AdventureContextBridge.base(slot);\n");
+            src.append("    TagResolver prevExtra = AdventureContextBridge.extra(slot);\n");
+            src.append("    AdventureContextBridge.set(slot, engine.defaultTags(), extraResolver);\n");
             src.append("    try {\n");
             src.append(body);
             src.append("      K").append(kProf).append(".recordFastExecution();\n");
             src.append("      ").append(recordCall).append('\n');
             src.append("      return TemplateJitRuntime.nonNull(").append(resultVar).append(");\n");
             src.append("    } finally {\n");
-            src.append("      slot.set(prevBase, prevExtra);\n");
+            src.append("      AdventureContextBridge.set(slot, prevBase, prevExtra);\n");
             src.append("    }\n");
         } else {
             src.append(body);
@@ -626,16 +472,15 @@ final class TemplateJitCompiler {
                                                    Object @NonNull [] classData,
                                                    int maxClassfileBytes,
                                                    int[] bytecodeBytesOut) throws Throwable {
-        drainRetiredRunners();
+        classTracker.drainRetired();
         byte[] bytecode = compileJavaSourceWithJanino(source);
         bytecodeBytesOut[0] = bytecode.length;
-        if (bytecode.length > maxClassfileBytes || isClosed()) {
+        if (bytecode.length > maxClassfileBytes || workerPool.isClosed()) {
             return null;
         }
         MethodHandles.Lookup hidden = PACKAGE_LOOKUP.defineHiddenClassWithClassData(bytecode, classData, true);
         JitRunner runner = (JitRunner) hidden.findConstructor(hidden.lookupClass(), NO_ARG_CTOR).invoke();
-        liveRefs.add(new WeakReference<>(runner, retiredRunners));
-        int active = activeJitClasses.incrementAndGet();
+        int active = classTracker.register(runner);
         if (engine.metricsEnabled()) {
             engine.metrics().recordActiveClasses(active);
         }
@@ -652,66 +497,12 @@ final class TemplateJitCompiler {
         return classFiles.getFirst().toByteArray();
     }
 
-    static @NonNull JitRunner createFallbackDirectRunner(@NonNull FlectoneMiniMessage engine,
-                                                         @NonNull CompiledTemplate template,
+    static @NonNull JitRunner createFallbackDirectRunner(@NonNull CompiledTemplate template,
                                                          int fastMask,
                                                          boolean emptyExtraDirect,
                                                          @Nullable OpenTagOp triggerOp,
                                                          byte triggerKind) {
-        return new FallbackDirectRunner(engine, template, fastMask, emptyExtraDirect, triggerOp, triggerKind);
-    }
-
-    private static final class FallbackDirectRunner implements JitRunner {
-
-        private final WeakReference<FlectoneMiniMessage> expectedEngineRef;
-        private final CompiledTemplate template;
-        private final int expectedFastMask;
-        private final boolean emptyExtraDirect;
-        private final @Nullable OpenTagOp triggerOp;
-        private final byte triggerKind;
-
-        private FallbackDirectRunner(@NonNull FlectoneMiniMessage expectedEngine,
-                                     @NonNull CompiledTemplate template,
-                                     int expectedFastMask,
-                                     boolean emptyExtraDirect,
-                                     @Nullable OpenTagOp triggerOp,
-                                     byte triggerKind) {
-            this.expectedEngineRef = new WeakReference<>(expectedEngine);
-            this.template = template;
-            this.expectedFastMask = expectedFastMask;
-            this.emptyExtraDirect = emptyExtraDirect;
-            this.triggerOp = triggerOp;
-            this.triggerKind = triggerKind;
-        }
-
-        @Override
-        public @NonNull Component render(@NonNull FlectoneMiniMessage engine,
-                                         @NonNull TagResolver extraResolver,
-                                         @NonNull RenderOptions options) {
-            if (expectedEngineRef.get() != engine
-                    || options.runCommandClickHandler() != null
-                    || options.preserveOpenColorTags()) {
-                return TemplateJitRuntime.trap(engine, template, extraResolver, options, TrapReason.FALLBACK_GUARD_FAILED);
-            }
-            if (emptyExtraDirect && extraResolver == TagResolver.empty() && !options.hasRenderHooks()) {
-                if (engine.defaultFastMask() != expectedFastMask) {
-                    return TemplateJitRuntime.trap(engine, template, extraResolver, options, TrapReason.FALLBACK_GUARD_FAILED);
-                }
-                engine.recordFallbackDirectRender();
-                return engine.fallbackDeserializeDirect(template.source(), engine.defaultTags(), options);
-            }
-            if (!TemplateJitRuntime.matchesFallbackTrigger(engine, extraResolver, triggerOp, triggerKind)) {
-                return TemplateJitRuntime.trap(engine, template, extraResolver, options, TrapReason.FALLBACK_GUARD_FAILED);
-            }
-            engine.recordFallbackDirectRender();
-            return engine.fallbackDeserializeWithExtra(template.source(), extraResolver, options);
-        }
-
-        @Override
-        public @NonNull JitTier tier() {
-            return JitTier.FALLBACK_DIRECT;
-        }
-
+        return new FallbackDirectRunner(template, fastMask, emptyExtraDirect, triggerOp, triggerKind);
     }
 
     // ---- Constant Pool (zero string literals in generated source) ----
@@ -902,7 +693,7 @@ final class TemplateJitCompiler {
 
         static @Nullable IrNode build(@NonNull TemplateCompiler templateCompiler,
                                       @NonNull CompiledTemplate template,
-                                      @NonNull TemplateProfile profile,
+                                      @NonNull ProfileSnapshot profile,
                                       boolean speculative,
                                       @Nullable JitRejectReason @NonNull [] rejectOut) {
             return buildOps(templateCompiler, template.ops(), profile, speculative, rejectOut);
@@ -910,7 +701,7 @@ final class TemplateJitCompiler {
 
         private static @Nullable IrNode buildOps(@NonNull TemplateCompiler templateCompiler,
                                                  @NonNull List<TemplateOp> ops,
-                                                 @NonNull TemplateProfile profile,
+                                                 @NonNull ProfileSnapshot profile,
                                                  boolean speculative,
                                                  @Nullable JitRejectReason @NonNull [] rejectOut) {
             List<StackFrame> stack = new ArrayList<>(8);
@@ -949,11 +740,11 @@ final class TemplateJitCompiler {
         private static boolean lowerOpenTag(@NonNull TemplateCompiler templateCompiler,
                                             @NonNull OpenTagOp open,
                                             @NonNull List<StackFrame> stack,
-                                            @NonNull TemplateProfile profile,
+                                            @NonNull ProfileSnapshot profile,
                                             boolean speculative,
                                             @Nullable JitRejectReason @NonNull [] rejectOut) {
-            TagSiteProfile site = profile.site(open.siteIndex());
-            TagSiteProfile.SiteState snap = site != null ? site.snapshot() : null;
+            ProfileSnapshot.SiteSnapshot site = profile.site(open.siteIndex());
+            TagSiteProfile.SiteState snap = site != null ? site.state() : null;
 
             if (open.standardTag != null && open.compiled != null) {
                 if (snap != null && snap.kind() != TagSiteProfile.KIND_NONE && snap.kind() != TagSiteProfile.KIND_STANDARD) {
@@ -1009,9 +800,7 @@ final class TemplateJitCompiler {
                 if (compiled instanceof ClickTag click) {
                     if (open.selfClosing) return true;
                     boolean isRunCmd = "run_command".equals(click.action());
-                    Function<String, ClickEvent<?>> cachedHandler = isRunCmd && !profile.multipleRunClickHandlers()
-                            ? profile.observedRunClickHandler()
-                            : null;
+                    Function<String, ClickEvent<?>> cachedHandler = isRunCmd ? profile.monomorphicRunClickHandler : null;
                     StyleExpr clickExpr;
                     if (!click.dynamicValue()) {
                         if (click.standardStyle() == null) {

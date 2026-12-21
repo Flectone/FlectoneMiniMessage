@@ -22,6 +22,9 @@ import java.util.concurrent.Future;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TemplateJitTest {
@@ -430,6 +433,78 @@ class TemplateJitTest {
             }
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void staleEpochCompileNeverOverwritesFallbackDirect() {
+        FlectoneMiniMessage engine = FlectoneMiniMessage.builder().build();
+        try {
+            CompiledTemplate ct = engine.compile("<#FFAA00>Hello <player>");
+            TemplateProfile profile = new TemplateProfile(ct);
+            TemplateProfile.CompileRequest req = profile.tryClaimCompile(3, true);
+            assertNotNull(req);
+
+            JitRunner fallback = TemplateJitCompiler.createFallbackDirectRunner(
+                    ct, engine.defaultFastMask(), true, null, TemplateRenderer.FALLBACK_NONE);
+            assertTrue(profile.installFallbackDirect(fallback));
+            assertEquals(JitTier.FALLBACK_DIRECT, profile.tier());
+
+            JitRunner staleTier2 = new JitRunner() {
+                @Override
+                public Component render(FlectoneMiniMessage e, TagResolver r, RenderOptions o) {
+                    return Component.empty();
+                }
+
+                @Override
+                public JitTier tier() {
+                    return JitTier.TIER2_SPECULATIVE;
+                }
+            };
+            assertFalse(profile.tryInstall(req.epoch(), staleTier2, JitTier.TIER2_SPECULATIVE),
+                    "Stale epoch compile must not overwrite FALLBACK_DIRECT");
+            assertSame(fallback, profile.runner());
+            assertEquals(JitTier.FALLBACK_DIRECT, profile.tier());
+        } finally {
+            engine.close();
+        }
+    }
+
+    @Test
+    void sharedCompiledTemplateIsIsolatedAcrossEnginesAndReloads() {
+        MiniMessage adv = MiniMessage.miniMessage();
+        TagResolver res = Placeholder.unparsed("player", "Alex");
+        String src = "<#A6D8FF>Hello <player>";
+
+        FlectoneMiniMessageProperties fastProps = FlectoneMiniMessageProperties.builder()
+                .jitProfileStartThreshold(1)
+                .jitCompileThreshold(4)
+                .build();
+
+        FlectoneMiniMessage engine1 = FlectoneMiniMessage.builder().properties(fastProps).build();
+        CompiledTemplate shared = engine1.compile(src);
+        for (int i = 0; i < 8; i++) {
+            assertExactAdventure(adv, engine1.deserialize(shared, res, RenderOptions.DEFAULT), src, res);
+        }
+        engine1.awaitJitIdle(5000);
+        TemplateProfile p1 = engine1.profileOf(shared);
+        assertNotNull(p1);
+        assertNotNull(engine1.jitRunnerOf(shared));
+
+        // Simulate reload: close engine1, pass the exact same CompiledTemplate to fresh engine2
+        engine1.close();
+        try (FlectoneMiniMessage engine2 = FlectoneMiniMessage.builder().properties(fastProps).build()) {
+            assertNull(engine2.profileOf(shared), "New engine must not inherit old engine's TemplateProfile");
+            assertNull(engine2.jitRunnerOf(shared), "New engine must not inherit old engine's JitRunner");
+
+            for (int i = 0; i < 8; i++) {
+                assertExactAdventure(adv, engine2.deserialize(shared, res, RenderOptions.DEFAULT), src, res);
+            }
+            engine2.awaitJitIdle(5000);
+            TemplateProfile p2 = engine2.profileOf(shared);
+            assertNotNull(p2);
+            assertNotSame(p1, p2, "Each engine must own its own TemplateProfile instance");
+            assertNotNull(engine2.jitRunnerOf(shared));
         }
     }
 
