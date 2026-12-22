@@ -77,34 +77,40 @@ final class IrLowerer {
         if (open.standardTag() != null && open.compiled() != null) {
             return StandardTagLowerer.lower(open, site, snap, stack, profile, speculative, astCompiler);
         }
+
         return CustomSiteLowerer.lower(open, snap, stack, profile, speculative, astCompiler);
     }
 
-    private static @Nullable JitRejectReason lowerCloseTag(@NonNull CloseTagOp close,
-                                                           @NonNull List<LoweringFrame> stack) {
+    private static @Nullable JitRejectReason lowerCloseTag(@NonNull CloseTagOp close, @NonNull List<LoweringFrame> stack) {
         if (close.standardTag() == null) {
             for (int i = stack.size() - 1; i >= 1; i--) {
                 LoweringFrame frame = stack.get(i);
                 frame.recordCloseName(close.name());
+
                 if (close.name().equals(frame.name())) {
                     return JitRejectReason.CUSTOM_MATCHING_CLOSE;
                 }
             }
+
             stack.getLast().addChild(new IrStrayCustomClose(close.name(), Component.text(close.raw())));
             return null;
         }
+
         if (close.standardTag() == StandardTag.RESET) {
             return null;
         }
+
         if (close.standardTag() == StandardTag.NEWLINE) {
             stack.getLast().addChild(new IrStrayNewlineClose(Component.text(close.raw())));
             return null;
         }
 
         int matchIndex = -1;
+
         for (int i = stack.size() - 1; i >= 1; i--) {
             LoweringFrame frame = stack.get(i);
             frame.recordCloseName(close.name());
+
             if (frame.matchesClose(close.name(), close.arguments())) {
                 matchIndex = i;
                 break;
@@ -119,6 +125,7 @@ final class IrLowerer {
                 stack.getLast().addChild(top.finish(true));
             }
         }
+
         return null;
     }
 

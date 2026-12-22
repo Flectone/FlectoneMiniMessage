@@ -56,15 +56,19 @@ public final class PreProcessArgExpander {
                     report(fallbackSink, FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                     return null;
                 }
+
                 return rawArg;
             }
+
             if (!resolver.has(singleName)) {
                 if (unquoted) {
                     report(fallbackSink, FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                     return null;
                 }
+
                 return rawArg;
             }
+
             Tag tag = resolveZeroArg(singleName, resolver, context, fallbackSink);
             if (tag instanceof PreProcess preProcess) {
                 String val = preProcess.value();
@@ -73,6 +77,7 @@ public final class PreProcessArgExpander {
                         report(fallbackSink, FallbackCause.UNQUOTED_NESTED_UNSAFE_VALUE);
                         return null;
                     }
+
                     return val;
                 }
             } else {
@@ -80,6 +85,7 @@ public final class PreProcessArgExpander {
                     report(fallbackSink, FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                     return null;
                 }
+
                 return rawArg;
             }
         }
@@ -87,6 +93,7 @@ public final class PreProcessArgExpander {
         if (unquoted) {
             return expandUnquoted(rawArg, isLastArg, resolver, fastTagsMask, context, astLookup, maxPreProcessDepth, fallbackSink);
         }
+
         return expandQuoted(rawArg, resolver, fastTagsMask, context, astLookup, maxPreProcessDepth, fallbackSink);
     }
 
@@ -106,6 +113,7 @@ public final class PreProcessArgExpander {
             if (next == null || next.equals(current)) break;
             current = next;
         }
+
         return current;
     }
 
@@ -132,6 +140,7 @@ public final class PreProcessArgExpander {
             report(fallbackSink, FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
             return null;
         }
+
         return current;
     }
 
@@ -156,6 +165,7 @@ public final class PreProcessArgExpander {
                     continue;
                 }
             }
+
             if (ch != '<') continue;
 
             int tagEnd = TemplateSyntaxSupport.findSimpleTagEnd(source, i, len);
@@ -164,6 +174,7 @@ public final class PreProcessArgExpander {
                     report(fallbackSink, FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                     return null;
                 }
+
                 continue;
             }
 
@@ -172,6 +183,7 @@ public final class PreProcessArgExpander {
                     report(fallbackSink, FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                     return null;
                 }
+
                 i = tagEnd;
                 continue;
             }
@@ -182,6 +194,7 @@ public final class PreProcessArgExpander {
                     report(fallbackSink, FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                     return null;
                 }
+
                 i = tagEnd;
                 continue;
             }
@@ -192,6 +205,7 @@ public final class PreProcessArgExpander {
                     report(fallbackSink, FallbackCause.UNQUOTED_NESTED_NON_PREPROCESS);
                     return null;
                 }
+
                 i = tagEnd;
                 continue;
             }
@@ -205,15 +219,18 @@ public final class PreProcessArgExpander {
             if (out == null) {
                 out = new StringBuilder(len + 16);
             }
+
             out.append(source, lastCopy, i).append(replacement);
             lastCopy = tagEnd + 1;
             i = tagEnd;
         }
 
         if (out == null) return source;
+
         if (lastCopy < len) {
             out.append(source, lastCopy, len);
         }
+
         return out.toString();
     }
 
@@ -221,12 +238,14 @@ public final class PreProcessArgExpander {
         if (replacement.indexOf('<') < 0) {
             return TemplateSyntaxSupport.isSafeUnquotedPreProcessValue(replacement, isAtEndOfTag);
         }
+
         for (int k = 0; k < replacement.length(); k++) {
             char rc = replacement.charAt(k);
             if (rc == ':' || rc == '\'' || rc == '"' || rc == '\\') {
                 return false;
             }
         }
+
         return !isAtEndOfTag || !replacement.endsWith("/");
     }
 
@@ -252,11 +271,13 @@ public final class PreProcessArgExpander {
         if (open.standardTag() != null && (fastTagsMask & StandardTagIndex.bit(open.standardTag())) != 0) {
             return null;
         }
+
         if (!resolver.has(open.name())) {
             return null;
         }
 
         ArgumentQueue queue = ArgumentQueues.of(open.staticArgs());
+
         try {
             return resolver.resolve(open.name(), queue, context);
         } catch (ParsingException ignored) {

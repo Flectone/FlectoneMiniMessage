@@ -105,6 +105,7 @@ public final class ArgumentQueues {
             if (consumed) {
                 throw new IllegalStateException(errorMessage);
             }
+
             consumed = true;
             return arg;
         }
@@ -114,6 +115,7 @@ public final class ArgumentQueues {
             if (consumed) {
                 throw new IllegalStateException(errorMessage.get());
             }
+
             consumed = true;
             return arg;
         }
@@ -158,6 +160,7 @@ public final class ArgumentQueues {
             if (next == null) {
                 throw new IllegalStateException(errorMessage);
             }
+
             return next;
         }
 
@@ -167,6 +170,7 @@ public final class ArgumentQueues {
             if (next == null) {
                 throw new IllegalStateException(errorMessage.get());
             }
+
             return next;
         }
 
@@ -175,10 +179,12 @@ public final class ArgumentQueues {
                 pointer = 1;
                 return arg0;
             }
+
             if (pointer == 1) {
                 pointer = 2;
                 return arg1;
             }
+
             return null;
         }
 
@@ -222,6 +228,7 @@ public final class ArgumentQueues {
             if (!hasNext()) {
                 throw new IllegalStateException(errorMessage);
             }
+
             return arguments.get(pointer++);
         }
 
@@ -230,6 +237,7 @@ public final class ArgumentQueues {
             if (!hasNext()) {
                 throw new IllegalStateException(errorMessage.get());
             }
+
             return arguments.get(pointer++);
         }
 
@@ -253,10 +261,12 @@ public final class ArgumentQueues {
             if (arguments.isEmpty()) return "[]";
 
             StringBuilder sb = new StringBuilder("[");
+
             for (int i = 0; i < arguments.size(); i++) {
                 if (i > 0) sb.append(", ");
                 sb.append(arguments.get(i).value());
             }
+
             return sb.append(']').toString();
         }
 

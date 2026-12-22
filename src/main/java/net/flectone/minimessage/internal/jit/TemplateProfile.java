@@ -68,21 +68,47 @@ public final class TemplateProfile {
         this.metadata = TemplateAnalyzer.analyze(ast);
         int siteCount = this.metadata.siteCount();
         this.sites = new TagSiteProfile[siteCount];
+
         for (int i = 0; i < siteCount; i++) {
             this.sites[i] = new TagSiteProfile();
         }
     }
 
-    public int totalOpCount() { return metadata.totalOpCount(); }
-    public @Nullable JitRunner runner() { return state.get().runner(); }
-    public @NonNull JitTier tier() { return state.get().tier(); }
-    public int trapCount() { return trapTracker.totalTraps(); }
-    public int recompileCount() { return state.get().recompileCount(); }
-    public int poisonMask() { return state.get().poisonMask(); }
-    public boolean isCompileInFlight() { return state.get().compileInFlight(); }
-    public boolean isPoisoned(@NonNull TrapReason reason) { return state.get().isPoisoned(reason.poisonBit()); }
+    public int totalOpCount() {
+        return metadata.totalOpCount();
+    }
 
-    boolean isPoisoned(int bit) { return state.get().isPoisoned(bit); }
+    public @Nullable JitRunner runner() {
+        return state.get().runner();
+    }
+
+    public @NonNull JitTier tier() {
+        return state.get().tier();
+    }
+
+    public int trapCount() {
+        return trapTracker.totalTraps();
+    }
+
+    public int recompileCount() {
+        return state.get().recompileCount();
+    }
+
+    public int poisonMask() {
+        return state.get().poisonMask();
+    }
+
+    public boolean isCompileInFlight() {
+        return state.get().compileInFlight();
+    }
+
+    public boolean isPoisoned(@NonNull TrapReason reason) {
+        return state.get().isPoisoned(reason.poisonBit());
+    }
+
+    boolean isPoisoned(int bit) {
+        return state.get().isPoisoned(bit);
+    }
 
     boolean shouldSpeculate(boolean defaultSpeculative) {
         ExecutionState s = state.get();
@@ -113,6 +139,7 @@ public final class TemplateProfile {
         if (options.preserveOpenColorTags()) {
             sawPreserveOpenColorTags.set(true);
         }
+
         if (metadata.hasRunCommandClick()) {
             Function<String, ClickEvent<?>> handler = options.runCommandClickHandler();
             if (handler != null) {
@@ -126,9 +153,11 @@ public final class TemplateProfile {
         if (cur == handler || cur == MULTIPLE_RUN_CLICK_HANDLERS) {
             return;
         }
+
         if (cur == null && runClickHandler.compareAndSet(null, handler)) {
             return;
         }
+
         cur = runClickHandler.get();
         if (cur != handler && cur != MULTIPLE_RUN_CLICK_HANDLERS) {
             runClickHandler.set(MULTIPLE_RUN_CLICK_HANDLERS);
@@ -143,6 +172,7 @@ public final class TemplateProfile {
 
     private @NonNull ProfileSnapshot captureSnapshot(@NonNull ExecutionState cur) {
         ProfileSnapshot.SiteSnapshot[] siteSnapshots = new ProfileSnapshot.SiteSnapshot[sites.length];
+
         for (int i = 0; i < sites.length; i++) {
             TagSiteProfile site = sites[i];
             siteSnapshots[i] = new ProfileSnapshot.SiteSnapshot(
@@ -151,6 +181,7 @@ public final class TemplateProfile {
                     site.standardTagWasShadowed()
             );
         }
+
         return new ProfileSnapshot(
                 metadata,
                 cur.poisonMask(),
@@ -168,10 +199,9 @@ public final class TemplateProfile {
             if (tr.nextState() == null) {
                 return null;
             }
+
             if (state.compareAndSet(cur, tr.nextState())) {
-                return tr.outcome() == ClaimOutcome.CLAIMED
-                        ? new CompileRequest(cur.epoch(), captureSnapshot(cur), speculative)
-                        : null;
+                return tr.outcome() == ClaimOutcome.CLAIMED ? new CompileRequest(cur.epoch(), captureSnapshot(cur), speculative) : null;
             }
         }
     }
@@ -193,6 +223,7 @@ public final class TemplateProfile {
             if (next == null) {
                 return false;
             }
+
             if (state.compareAndSet(cur, next)) {
                 return true;
             }
@@ -206,6 +237,7 @@ public final class TemplateProfile {
             if (next == null) {
                 return false;
             }
+
             if (state.compareAndSet(cur, next)) {
                 return true;
             }
@@ -214,12 +246,14 @@ public final class TemplateProfile {
 
     boolean tryInstall(int expectedEpoch, @NonNull JitRunner runner, @NonNull JitTier targetTier) {
         long baseline = fastExecutions.sum();
+
         while (true) {
             ExecutionState cur = state.get();
             ExecutionState next = ExecutionTransitions.installCompiled(cur, expectedEpoch, runner, targetTier, baseline);
             if (next == null) {
                 return false;
             }
+
             if (state.compareAndSet(cur, next)) {
                 return true;
             }
@@ -233,6 +267,7 @@ public final class TemplateProfile {
             if (next == null) {
                 return false;
             }
+
             if (state.compareAndSet(cur, next)) {
                 return true;
             }
@@ -249,6 +284,7 @@ public final class TemplateProfile {
             if (tr.nextState() == null) {
                 return tr.outcome();
             }
+
             if (state.compareAndSet(cur, tr.nextState())) {
                 return tr.outcome();
             }

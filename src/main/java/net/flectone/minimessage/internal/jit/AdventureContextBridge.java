@@ -94,6 +94,7 @@ public final class AdventureContextBridge {
                 if (tag != null) return tag;
             } catch (ParsingException ex) {
                 arguments.reset();
+
                 if (thrown == null) {
                     thrown = ex;
                 } else {
@@ -105,6 +106,7 @@ public final class AdventureContextBridge {
         if (thrown != null) {
             throw thrown;
         }
+
         return null;
     }
 

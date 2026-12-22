@@ -44,8 +44,10 @@ final class CustomSiteLowerer {
                 if (current.hasUnclosedTagStart()) {
                     return JitRejectReason.UNCLOSED_ANGLE_BEFORE_TAG;
                 }
+
                 current.addChild(new IrFlexLeaf(open, Component.text(open.raw())));
             }
+
             return null;
         }
 
@@ -53,11 +55,13 @@ final class CustomSiteLowerer {
             if (current.hasUnclosedTagStart()) {
                 return JitRejectReason.UNCLOSED_ANGLE_BEFORE_TAG;
             }
+
             if (speculative && !profile.isPoisoned(PoisonFlags.TAG_SPECULATION)) {
                 current.addChild(new IrPreProcessPlain(open));
             } else {
                 current.addChild(new IrFlexLeaf(open, Component.text(open.raw())));
             }
+
             return null;
         }
 
@@ -65,6 +69,7 @@ final class CustomSiteLowerer {
             if (current.hasUnclosedTagStart()) {
                 return JitRejectReason.UNCLOSED_ANGLE_BEFORE_TAG;
             }
+
             current.addChild(new IrFlexLeaf(open, Component.text(open.raw())));
             return null;
         }
@@ -89,17 +94,18 @@ final class CustomSiteLowerer {
                 if (current.hasUnclosedTagStart()) {
                     return JitRejectReason.UNCLOSED_ANGLE_BEFORE_TAG;
                 }
+
                 current.addChild(new IrFlexLeaf(open, Component.text(open.raw())));
             }
+
             return null;
         }
 
         if (kind == SiteKind.STANDARD && open.standardTag() != null) {
             return JitRejectReason.UNSUPPORTED_STANDARD_TAG;
         }
-        return kind == SiteKind.POLY
-                ? JitRejectReason.POLY_SITE
-                : JitRejectReason.UNSUPPORTED_SITE_KIND;
+
+        return kind == SiteKind.POLY ? JitRejectReason.POLY_SITE : JitRejectReason.UNSUPPORTED_SITE_KIND;
     }
 
     private static @Nullable JitRejectReason lowerPreProcessFrame(@NonNull OpenTagOp open,
@@ -113,6 +119,7 @@ final class CustomSiteLowerer {
         if (current.hasUnclosedTagStart()) {
             return JitRejectReason.UNCLOSED_ANGLE_BEFORE_TAG;
         }
+
         current.flushText();
 
         boolean canConstStyle = speculative
@@ -130,11 +137,10 @@ final class CustomSiteLowerer {
 
         if (canConstStyle || canConstGrad) {
             TemplateAst expanded = astCompiler.apply(snap.expectedPreProcessValue());
-            if (expanded.ops().size() != 1
-                    || !(expanded.ops().getFirst() instanceof OpenTagOp expOpen)
-                    || expOpen.standardTag() == null) {
+            if (expanded.ops().size() != 1 || !(expanded.ops().getFirst() instanceof OpenTagOp expOpen) || expOpen.standardTag() == null) {
                 return JitRejectReason.UNSUPPORTED_SITE_KIND;
             }
+
             IrPreProcessFrame spec = new IrPreProcessFrame(
                     open,
                     snap.expectedPreProcessValue(),
@@ -156,6 +162,7 @@ final class CustomSiteLowerer {
             );
             stack.add(new PreProcessLoweringFrame(null, List.of(), spec, true));
         }
+
         return null;
     }
 

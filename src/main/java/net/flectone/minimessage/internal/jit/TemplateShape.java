@@ -33,24 +33,24 @@ final class TemplateShape {
         if (ast.plainComponent() != null) {
             return "PLAIN";
         }
+
         StringBuilder sb = new StringBuilder(64);
         appendOps(ast.ops(), profile, 0, sb);
         return sb.isEmpty() ? "EMPTY" : sb.toString();
     }
 
-    private static void appendOps(@NonNull List<TemplateOp> ops,
-                                  @Nullable TemplateProfile profile,
-                                  int depth,
-                                  @NonNull StringBuilder out) {
+    private static void appendOps(@NonNull List<TemplateOp> ops, @Nullable TemplateProfile profile, int depth, @NonNull StringBuilder out) {
         String prevToken = null;
         int repeatCount = 0;
 
         for (TemplateOp op : ops) {
             if (out.length() >= MAX_SHAPE_CHARS) {
                 flushRepeat(out, repeatCount);
+
                 if (!out.toString().endsWith("+...")) {
                     out.append("+...");
                 }
+
                 return;
             }
 
@@ -68,10 +68,12 @@ final class TemplateShape {
             if (!out.isEmpty() && out.charAt(out.length() - 1) != '(') {
                 out.append('+');
             }
+
             if (out.length() + token.length() > MAX_SHAPE_CHARS) {
                 out.append("...");
                 return;
             }
+
             out.append(token);
             prevToken = token;
         }
@@ -85,23 +87,21 @@ final class TemplateShape {
         }
     }
 
-    private static @Nullable String describeOp(@NonNull TemplateOp op,
-                                               @Nullable TemplateProfile profile,
-                                               int depth) {
+    private static @Nullable String describeOp(@NonNull TemplateOp op, @Nullable TemplateProfile profile, int depth) {
         if (op instanceof LiteralOp lit) {
             return TemplateSyntaxSupport.hasUnclosedTagStart(lit.text()) ? "LIT_LT" : null;
         }
 
         if (op instanceof CloseTagOp close) {
-            return close.standardTag() != null
-                    ? "/S:" + close.standardTag().name()
-                    : "/C";
+            return close.standardTag() != null ? "/S:" + close.standardTag().name() : "/C";
         }
 
         OpenTagOp open = (OpenTagOp) op;
         StringBuilder tok = new StringBuilder(24);
+
         if (open.standardTag() != null) {
             tok.append("S:").append(open.standardTag().name());
+
             if (open.compiled() instanceof InvalidTag) {
                 tok.append(":INV");
             } else if (open.compiled() instanceof HoverTag hover && hover.staticStyle() == null && depth < MAX_HOVER_DEPTH) {
@@ -118,6 +118,7 @@ final class TemplateShape {
         } else if (open.hasDynamicArgs() && !(open.compiled() instanceof HoverTag)) {
             tok.append(":DYN");
         }
+
         if (open.selfClosing()) {
             tok.append(":SC");
         }

@@ -36,12 +36,14 @@ final class StaticRunnerEmitter {
         src.append("public final class ").append(className).append(" implements JitRunner {\n");
         pool.emitDeclarations(src);
         src.append("  public Component render(JitHost host, TagResolver extraResolver, RenderOptions options) {\n");
+
         if (meta.hasColorizerTag()) {
             src.append("    if (options.preserveOpenColorTags()) {\n");
             src.append("      return JitGuards.trap(host, K").append(kTmpl)
                     .append(", extraResolver, options, TrapReason.OPTIONS_HOOKS_PRESENT);\n");
             src.append("    }\n");
         }
+
         if (meta.requiredStandardMask() != 0) {
             src.append("    if (!JitGuards.checkStandardTags(host, extraResolver, ")
                     .append(meta.requiredStandardMask()).append(", K").append(kStdNames)
@@ -50,6 +52,7 @@ final class StaticRunnerEmitter {
                     .append(", extraResolver, options, TrapReason.STATIC_GUARD_FAILED);\n");
             src.append("    }\n");
         }
+
         src.append("    K").append(kProf).append(".recordFastExecution();\n");
         src.append("    host.recordTier2StaticRender();\n");
         src.append("    return K").append(kResult).append(";\n");

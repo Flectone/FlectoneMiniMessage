@@ -31,6 +31,7 @@ final class ConstPoolBuilder {
         if (existing != null) {
             return existing;
         }
+
         int idx = values.size();
         values.add(value);
         types.add(typeName);
@@ -44,6 +45,7 @@ final class ConstPoolBuilder {
 
     void emitDeclarations(@NonNull StringBuilder out) {
         out.append("  private static final Object[] D = JitGuards.loadClassData(MethodHandles.lookup());\n");
+
         for (int i = 0; i < values.size(); i++) {
             String type = types.get(i);
             out.append("  private static final ").append(type).append(" K").append(i)
@@ -61,15 +63,19 @@ final class ConstPoolBuilder {
             if (value instanceof String || value instanceof Style || value instanceof Component) {
                 return new ValueKey(typeName, value);
             }
+
             if (value instanceof String[] arr) {
                 return new ArrayKey(typeName, arr);
             }
+
             if (value instanceof TextColor[] arr) {
                 return new ArrayKey(typeName, arr);
             }
+
             if (value instanceof StandardTag[] arr) {
                 return new ArrayKey(typeName, arr);
             }
+
             return new IdentityKey(typeName, value);
         }
 
@@ -96,9 +102,7 @@ final class ConstPoolBuilder {
 
         @Override
         public boolean equals(Object obj) {
-            return obj instanceof ArrayKey other
-                    && typeName.equals(other.typeName)
-                    && Arrays.equals(array, other.array);
+            return obj instanceof ArrayKey other && typeName.equals(other.typeName) && Arrays.equals(array, other.array);
         }
     }
 
@@ -120,9 +124,7 @@ final class ConstPoolBuilder {
 
         @Override
         public boolean equals(Object obj) {
-            return obj instanceof IdentityKey other
-                    && typeName.equals(other.typeName)
-                    && ref == other.ref;
+            return obj instanceof IdentityKey other && typeName.equals(other.typeName) && ref == other.ref;
         }
     }
 

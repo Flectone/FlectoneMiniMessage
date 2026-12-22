@@ -12,8 +12,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 final class TrapTracker {
 
     private final AtomicInteger totalTraps = new AtomicInteger();
-    private final AtomicReferenceArray<@Nullable TrapWindow> windows =
-            new AtomicReferenceArray<>(TrapReason.values().length);
+    private final AtomicReferenceArray<@Nullable TrapWindow> windows = new AtomicReferenceArray<>(TrapReason.values().length);
 
     int totalTraps() {
         return totalTraps.get();

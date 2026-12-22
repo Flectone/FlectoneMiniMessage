@@ -106,9 +106,7 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
     }
 
     @Nullable String modifyingTagName() {
-        return fallbackTriggerKind == FallbackTriggerKind.MODIFYING && fallbackTriggerOp != null
-                ? fallbackTriggerOp.name()
-                : null;
+        return fallbackTriggerKind == FallbackTriggerKind.MODIFYING && fallbackTriggerOp != null ? fallbackTriggerOp.name() : null;
     }
 
     @Override
@@ -133,6 +131,7 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
         if (unsupported) return null;
 
         flushText();
+
         while (stack.size() > 1) {
             closeTop(true);
         }
@@ -162,6 +161,7 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
                 handleCompiledTag(op, op.compiled(), site);
                 return;
             }
+
             if (op.standardTag() == StandardTag.CLICK && handleDynamicClick(op)) {
                 if (site != null) site.recordStandard();
                 return;
@@ -173,15 +173,18 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
         boolean fromMissingHook = !resolver.has(op.name());
         Tag tag = resolveOpenTag(op);
         if (unsupported) return;
+
         if (tag == null) {
             if (op.unquotedDynamicArgMask() != 0) {
                 markUnsupported(FallbackCause.UNQUOTED_NESTED_UNRESOLVED);
                 return;
             }
+
             if (site != null) site.recordUnresolved();
             text.append(op.raw());
             return;
         }
+
         if (fromMissingHook && site != null) {
             site.recordUnresolved();
             site = null;
@@ -194,9 +197,11 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
         if (tag == ParserDirective.RESET) {
             if (site != null) site.recordPoly();
             flushText();
+
             while (stack.size() > resetDepth) {
                 closeTop(false);
             }
+
             return;
         }
 
@@ -208,17 +213,20 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
         if (tag instanceof Inserting inserting) {
             flushText();
             Component value = inserting.value();
+
             if (op.selfClosing() || !inserting.allowsChildren()) {
                 if (site != null) site.recordInsertingLeaf();
                 stack.getLast().addChild(value);
             } else {
                 if (site != null) site.recordInsertingContainer();
+
                 if (ComponentFrameAssembler.isEmptyLeafText(value)) {
                     stack.add(TemplateFrame.styleFrame(op.name(), op.arguments(), value.style()));
                 } else {
                     stack.add(TemplateFrame.componentFrame(op.name(), op.arguments(), value));
                 }
             }
+
             return;
         }
 
@@ -231,21 +239,22 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
         }
 
         if (site != null) site.recordPoly();
+
         if (op.unquotedDynamicArgMask() != 0) {
             markUnsupported(FallbackCause.UNQUOTED_NESTED_UNRESOLVED);
             return;
         }
+
         text.append(op.raw());
     }
 
-    private void handleCompiledTag(@NonNull OpenTagOp op,
-                                   @NonNull CompiledTag compiled,
-                                   @Nullable TagSiteProfile site) {
+    private void handleCompiledTag(@NonNull OpenTagOp op, @NonNull CompiledTag compiled, @Nullable TagSiteProfile site) {
         switch (compiled) {
             case InvalidTag ignored -> text.append(op.raw());
             case StyleTag styleTag -> pushStyleFrame(op, styleTag.style());
             case ResetTag ignored -> {
                 flushText();
+
                 while (stack.size() > resetDepth) {
                     closeTop(false);
                 }
@@ -273,11 +282,10 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
         }
     }
 
-    private void handleCompiledClick(@NonNull OpenTagOp op,
-                                     @NonNull ClickTag click,
-                                     @Nullable TagSiteProfile site) {
+    private void handleCompiledClick(@NonNull OpenTagOp op, @NonNull ClickTag click, @Nullable TagSiteProfile site) {
         Function<String, ClickEvent<?>> runHandler = options.runCommandClickHandler();
         Style style;
+
         if (!click.dynamicValue() && (runHandler == null || !click.action().equals("run_command"))) {
             style = click.standardStyle();
         } else {
@@ -287,24 +295,29 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
                 unsupported = true;
                 return;
             }
+
             String rawNbt = op.arguments().size() >= 3 ? op.arguments().get(2) : null;
             String nbt = rawNbt != null ? (click.dynamicValue() ? resolveArgForOp(op, 2) : rawNbt) : null;
             if (rawNbt != null && nbt == null) {
                 unsupported = true;
                 return;
             }
+
             if (site != null && click.dynamicValue() && (!value.equals(rawVal) || (rawNbt != null && !nbt.equals(rawNbt)))) {
                 site.recordClickArgPreProcessed();
             }
+
             ClickEvent<?> event = TemplateSyntaxSupport.buildClickEvent(click.action(), value, nbt, runHandler);
             if (event == null) {
                 if (op.unquotedDynamicArgMask() != 0) {
                     markUnsupported(FallbackCause.UNQUOTED_NESTED_UNRESOLVED);
                     return;
                 }
+
                 text.append(op.raw());
                 return;
             }
+
             style = Style.style(event);
         }
 
@@ -322,8 +335,10 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
             if (hoverText == null) {
                 hoverText = fallbackMiniMessage.deserialize(hover.ast().source(), resolver);
             }
+
             style = Style.style(HoverEvent.showText(hoverText));
         }
+
         pushStyleFrame(op, style);
     }
 
@@ -352,6 +367,7 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
                 markUnsupported(FallbackCause.UNQUOTED_NESTED_UNRESOLVED);
                 return true;
             }
+
             text.append(op.raw());
             return true;
         }
@@ -360,9 +376,7 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
         return true;
     }
 
-    private void handlePreProcess(@NonNull String value,
-                                  @NonNull OpenTagOp op,
-                                  @Nullable TagSiteProfile site) {
+    private void handlePreProcess(@NonNull String value, @NonNull OpenTagOp op, @Nullable TagSiteProfile site) {
         if (TemplateSyntaxSupport.hasUnclosedTagStart(text)) {
             if (site != null) site.recordPoly();
             fallbackTriggerOp = op;
@@ -380,6 +394,7 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
         TemplateAst inner = astLookup.apply(value);
         Component innerPlain = inner.plainComponent();
         List<TemplateOp> innerOps = inner.ops();
+
         if (site != null) {
             site.observePreProcess(value, innerPlain, innerOps);
         }
@@ -389,6 +404,7 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
             if (!plain.isEmpty()) {
                 text.append(plain);
             }
+
             return;
         }
 
@@ -408,10 +424,12 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
     private void handleCloseTag(@NonNull CloseTagOp close) {
         if (isStandardOwned(close.name(), close.standardTag())) {
             if (close.standardTag() == StandardTag.RESET) return;
+
             if (close.standardTag() == StandardTag.NEWLINE) {
                 if (!options.ignoreStraySelfClosingTags()) {
                     text.append(close.raw());
                 }
+
                 return;
             }
 
@@ -421,6 +439,7 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
             } else {
                 closeDownTo(matchIndex);
             }
+
             return;
         }
 
@@ -428,6 +447,7 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
             if (!RenderOptionSupport.shouldDropUnresolvedClose(close.name(), options)) {
                 text.append(close.raw());
             }
+
             return;
         }
 
@@ -455,13 +475,13 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
                 return i;
             }
         }
+
         return -1;
     }
 
     private boolean isStandardOwned(@NonNull String name, @Nullable StandardTag standardTag) {
         if (standardTag == null) return false;
-        return (fastTagsMask & StandardTagIndex.bit(standardTag)) != 0
-                || StandardTagIndex.isStandardOwner(resolver, name, standardTag);
+        return (fastTagsMask & StandardTagIndex.bit(standardTag)) != 0 || StandardTagIndex.isStandardOwner(resolver, name, standardTag);
     }
 
     private @Nullable Tag resolveOpenTag(@NonNull OpenTagOp op) {
@@ -472,8 +492,10 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
                     unsupported = true;
                     return null;
                 }
+
                 return options.missingTagReplacement();
             }
+
             return null;
         }
 
@@ -494,6 +516,7 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
                 return false;
             }
         }
+
         return true;
     }
 
@@ -503,17 +526,18 @@ final class TemplateRenderer implements PreProcessArgExpander.FallbackSink {
 
         int size = op.arguments().size();
         List<Tag.Argument> resolved = new ArrayList<>(size);
+
         for (int i = 0; i < size; i++) {
             String value = resolveArgForOp(op, i);
             if (value == null) return null;
             resolved.add(ArgumentQueues.createArgument(value));
         }
+
         return ArgumentQueues.of(resolved);
     }
 
     private @Nullable String resolveArgForOp(@NonNull OpenTagOp op, int argIndex) {
-        return PreProcessArgExpander.resolveOpArgument(
-                op, argIndex, resolver, fastTagsMask, context, astLookup, maxPreProcessDepth, this);
+        return PreProcessArgExpander.resolveOpArgument(op, argIndex, resolver, fastTagsMask, context, astLookup, maxPreProcessDepth, this);
     }
 
     private @Nullable Tag resolveSafely(@NonNull String name, @NonNull ArgumentQueue queue) {

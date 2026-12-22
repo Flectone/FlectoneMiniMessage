@@ -40,14 +40,17 @@ final class BoundedTopKCounter {
 
     @NonNull Map<String, Long> readTopK(int maxEntries, boolean drain) {
         List<Map.Entry<String, Long>> entries = new ArrayList<>();
+
         if (drain) {
             boolean evictZeros = counters.size() > maxEntries;
+
             for (String key : counters.keySet()) {
                 counters.computeIfPresent(key, (k, adder) -> {
                     long val = adder.sumThenReset();
                     if (val > 0) {
                         entries.add(Map.entry(k, val));
                     }
+
                     return evictZeros && val == 0 ? null : adder;
                 });
             }
@@ -70,6 +73,7 @@ final class BoundedTopKCounter {
         Map<String, Long> sorted = new LinkedHashMap<>(entries.size() + 2);
         long other = 0L;
         int kept = 0;
+
         for (Map.Entry<String, Long> e : entries) {
             if (OTHER_BUCKET.equals(e.getKey())) {
                 other += e.getValue();
@@ -80,9 +84,11 @@ final class BoundedTopKCounter {
                 other += e.getValue();
             }
         }
+
         if (other > 0) {
             sorted.put(OTHER_BUCKET, other);
         }
+
         return Collections.unmodifiableMap(sorted);
     }
 

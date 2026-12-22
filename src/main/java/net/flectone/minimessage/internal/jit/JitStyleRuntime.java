@@ -30,9 +30,11 @@ final class JitStyleRuntime {
         if (handler == null) {
             return standardStyle;
         }
+
         if (handler == cachedHandler && cachedCustomStyle != null) {
             return cachedCustomStyle;
         }
+
         ClickEvent<?> ev = handler.apply(command);
         return ev == null ? null : Style.style(ev);
     }
@@ -45,10 +47,12 @@ final class JitStyleRuntime {
         String val = JitTagResolver.resolveArgValue(host, extraResolver, op, 1);
         if (val == null) return null;
         String nbt = null;
+
         if (op.arguments().size() >= 3) {
             nbt = JitTagResolver.resolveArgValue(host, extraResolver, op, 2);
             if (nbt == null) return null;
         }
+
         ClickEvent<?> event = TemplateSyntaxSupport.buildClickEvent(action, val, nbt, options.runCommandClickHandler());
         return event == null ? null : Style.style(event);
     }

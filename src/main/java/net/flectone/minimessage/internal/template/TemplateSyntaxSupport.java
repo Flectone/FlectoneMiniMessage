@@ -40,9 +40,11 @@ public final class TemplateSyntaxSupport {
                         return true;
                     }
                 }
+
                 idx = source.indexOf(prefix, idx + 1);
             }
         }
+
         return false;
     }
 
@@ -57,6 +59,7 @@ public final class TemplateSyntaxSupport {
             if (c == '>') return false;
             if (c == '<') return i + 1 == len || text.charAt(i + 1) != ' ';
         }
+
         return false;
     }
 
@@ -65,9 +68,11 @@ public final class TemplateSyntaxSupport {
      */
     public static boolean closes(@NonNull List<String> closeArgs, @NonNull List<String> openArgs) {
         if (closeArgs.size() > openArgs.size()) return false;
+
         for (int i = 0; i < closeArgs.size(); i++) {
             if (!closeArgs.get(i).equals(openArgs.get(i))) return false;
         }
+
         return true;
     }
 
@@ -83,6 +88,7 @@ public final class TemplateSyntaxSupport {
                 return false;
             }
         }
+
         return !isAtEndOfTag || len == 0 || val.charAt(len - 1) != '/';
     }
 
@@ -93,8 +99,10 @@ public final class TemplateSyntaxSupport {
     public static int findSimpleTagEnd(@NonNull String source, int start, int len) {
         char quote = 0;
         boolean escaped = false;
+
         for (int i = start + 1; i < len; i++) {
             char ch = source.charAt(i);
+
             if (escaped) {
                 escaped = false;
                 continue;
@@ -133,6 +141,7 @@ public final class TemplateSyntaxSupport {
      */
     public static String @Nullable [] extractSimpleTagNames(@NonNull List<String> args) {
         Set<String> names = new LinkedHashSet<>(2);
+
         for (int a = 1; a < args.size() && a <= 2; a++) {
             String arg = args.get(a);
             if (arg.indexOf('\\') >= 0) return null;
@@ -141,25 +150,31 @@ public final class TemplateSyntaxSupport {
                 if (arg.charAt(i) != '<') continue;
                 int end = arg.indexOf('>', i + 1);
                 if (end <= i + 1) return null;
+
                 if (arg.charAt(i + 1) == '/') {
                     i = end;
                     continue;
                 }
+
                 String inside = arg.substring(i + 1, end);
                 if (inside.indexOf('<') >= 0 || inside.indexOf(':') >= 0 || inside.indexOf('\'') >= 0 || inside.indexOf('"') >= 0) {
                     return null;
                 }
+
                 if (inside.endsWith("/")) {
                     inside = inside.substring(0, inside.length() - 1);
                 }
+
                 String lower = inside.toLowerCase(Locale.ROOT);
                 if (StandardTagIndex.tagForName(lower) != null) {
                     return null;
                 }
+
                 names.add(lower);
                 i = end;
             }
         }
+
         return names.toArray(new String[0]);
     }
 

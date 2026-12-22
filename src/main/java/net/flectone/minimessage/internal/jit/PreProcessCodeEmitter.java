@@ -17,9 +17,7 @@ final class PreProcessCodeEmitter {
     private PreProcessCodeEmitter() {
     }
 
-    static @NonNull String emit(@NonNull EmitContext ctx,
-                                @NonNull IrPreProcessFrame pp,
-                                @NonNull Function<IrNode, String> emitNode) {
+    static @NonNull String emit(@NonNull EmitContext ctx, @NonNull IrPreProcessFrame pp, @NonNull Function<IrNode, String> emitNode) {
         String tagVar = ctx.emitResolveOpenTag(pp.op());
         List<IrNode> children = pp.children();
 
@@ -41,9 +39,11 @@ final class PreProcessCodeEmitter {
 
             if (pp.expectedGrad() != null) {
                 List<String> childVars = new ArrayList<>(children.size());
+
                 for (IrNode child : children) {
                     childVars.add(emitNode.apply(child));
                 }
+
                 String kColors = ctx.constRef("TextColor[]", pp.expectedGrad().normalizedColors());
                 String compVar = ctx.nextVar("c");
                 ctx.out().append("      final Component ").append(compVar)
@@ -56,9 +56,11 @@ final class PreProcessCodeEmitter {
         }
 
         List<String> childVars = new ArrayList<>(children.size());
+
         for (IrNode child : children) {
             childVars.add(emitNode.apply(child));
         }
+
         String kForbidden = ctx.constRef("String[]", pp.forbiddenCloseNames());
         String compVar = ctx.nextVar("c");
         ctx.out().append("      final Component ").append(compVar)

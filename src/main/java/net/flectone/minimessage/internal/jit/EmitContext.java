@@ -58,12 +58,14 @@ final class EmitContext {
     @NonNull String emitResolveOpenTag(@NonNull OpenTagOp op) {
         usesResolver = true;
         String tagVar = nextVar("t");
+
         if (op.hasDynamicArgs()) {
             String kOp = constRef(GeneratedTypes.TYPE_OPEN_TAG_OP, op);
             out.append("      final Tag ").append(tagVar)
                     .append(" = JitTagResolver.resolveDynamicArgs(host, extraResolver, ").append(kOp).append(");\n");
             return tagVar;
         }
+
         String kName = constRef("String", op.name());
         List<Tag.Argument> staticArgs = op.staticArgs();
         if (staticArgs.isEmpty()) {
@@ -80,6 +82,7 @@ final class EmitContext {
                     .append(" = JitTagResolver.resolveStaticArgs(host, extraResolver, ").append(kName)
                     .append(", ").append(kArgs).append(");\n");
         }
+
         return tagVar;
     }
 

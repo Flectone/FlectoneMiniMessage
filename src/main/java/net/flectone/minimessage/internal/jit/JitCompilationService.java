@@ -28,8 +28,7 @@ final class JitCompilationService {
     private final BytecodeBackend bytecodeBackend;
     private final HiddenClassLoader classLoader;
 
-    JitCompilationService(@NonNull ZeroMiniMessageProperties properties,
-                          @Nullable JitMetricsCollector metrics) {
+    JitCompilationService(@NonNull ZeroMiniMessageProperties properties, @Nullable JitMetricsCollector metrics) {
         this(properties, metrics, new JaninoBytecodeCompiler(), new HiddenClassLoader());
     }
 
@@ -69,26 +68,31 @@ final class JitCompilationService {
         if (workerPool.isClosed()) {
             return;
         }
+
         if (profile.totalOpCount() > properties.jitMaxOps()) {
             if (profile.markTooManyOpsPermanent()) {
                 if (profile.tryClaimFeaturesRecorded() && metrics != null) {
                     metrics.recordProfileFeatures(profile);
                 }
+
                 if (metrics != null) {
                     metrics.recordReject(JitRejectReason.TOO_MANY_OPS, ast, profile, 0);
                     metrics.recordDeoptToPermanent(ast, profile, false);
                 }
             }
+
             return;
         }
+
         if (classTracker.activeCount() >= properties.jitMaxActiveClasses()) {
             if (metrics != null) {
                 metrics.recordReject(JitRejectReason.ACTIVE_CLASS_CAP, ast, profile, 0);
             }
+
             return;
         }
-        TemplateProfile.CompileRequest req = profile.tryClaimCompile(
-                properties.jitMaxRecompiles(), speculative && properties.jitSpeculative());
+
+        TemplateProfile.CompileRequest req = profile.tryClaimCompile(properties.jitMaxRecompiles(), speculative && properties.jitSpeculative());
         if (req == null) {
             return;
         }
@@ -124,13 +128,16 @@ final class JitCompilationService {
                                    TemplateProfile.@NonNull CompileRequest req) {
         int epoch = req.epoch();
         ProfileSnapshot snap = req.snapshot();
+
         if (workerPool.isClosed()) {
             profile.onCompileRejected(epoch);
             return;
         }
+
         boolean speculative = req.speculative() && properties.jitSpeculative();
         long startNanos = System.nanoTime();
         boolean isDeoptRecompile = !speculative && snap.recompileCount() > 0;
+
         try {
             if (profile.tryClaimFeaturesRecorded() && metrics != null) {
                 metrics.recordProfileFeatures(profile);
@@ -138,9 +145,11 @@ final class JitCompilationService {
 
             if (classTracker.activeCount() >= properties.jitMaxActiveClasses()) {
                 profile.onCompileRejected(epoch);
+
                 if (metrics != null) {
                     metrics.recordReject(JitRejectReason.ACTIVE_CLASS_CAP, ast, profile, 0);
                 }
+
                 return;
             }
 
@@ -153,15 +162,18 @@ final class JitCompilationService {
                     String className = "JitStatic$" + CLASS_SEQ.getAndIncrement();
                     GeneratedSource generated = StaticRunnerEmitter.emit(className, prebuilt, template, profile, snap);
                     DefinedRunner defined = compileAndDefine(generated, maxClassfileBytes);
+
                     if (workerPool.isClosed()) {
                         profile.onCompileRejected(epoch);
                         return;
                     }
+
                     if (defined instanceof DefinedRunner.Ready(JitRunner runner, int bytes)) {
                         if (profile.tryInstall(epoch, runner, JitTier.TIER2_SPECULATIVE) && metrics != null) {
                             metrics.recordCompiled(true, JitTier.TIER2_SPECULATIVE, bytes,
                                     snap.metadata().totalOpCount(), System.nanoTime() - startNanos);
                         }
+
                         return;
                     }
                 }
@@ -172,32 +184,39 @@ final class JitCompilationService {
                     template, ast, profile, snap, speculative, host.astCompiler(), CLASS_SEQ::getAndIncrement);
             if (plan instanceof DynamicPlan.Rejected(JitRejectReason reason)) {
                 profile.lastRejectReason(reason.name());
+
                 if (profile.markPermanentDeopt(epoch) && metrics != null) {
                     metrics.recordReject(reason, ast, profile, 0);
                     metrics.recordDeoptToPermanent(ast, profile, false);
                 }
+
                 return;
             }
 
             DynamicPlan.SourceReady ready = (DynamicPlan.SourceReady) plan;
             DefinedRunner defined = compileAndDefine(ready.generated(), maxClassfileBytes);
+
             if (workerPool.isClosed()) {
                 profile.onCompileRejected(epoch);
                 return;
             }
+
             if (defined instanceof DefinedRunner.TooLarge(int bytes)) {
                 profile.lastRejectReason(JitRejectReason.BYTECODE_TOO_LARGE.name());
+
                 if (profile.markPermanentDeopt(epoch) && metrics != null) {
                     metrics.recordReject(JitRejectReason.BYTECODE_TOO_LARGE, ast, profile, bytes);
                     metrics.recordDeoptToPermanent(ast, profile, false);
                 }
+
                 return;
             }
+
             if (defined instanceof DefinedRunner.Ready(JitRunner runner, int bytes)) {
                 JitTier targetTier = ready.targetTier();
                 if (profile.tryInstall(epoch, runner, targetTier) && metrics != null) {
-                    metrics.recordCompiled(false, targetTier, bytes,
-                            snap.metadata().totalOpCount(), System.nanoTime() - startNanos);
+                    metrics.recordCompiled(false, targetTier, bytes, snap.metadata().totalOpCount(), System.nanoTime() - startNanos);
+
                     if (isDeoptRecompile && targetTier == JitTier.TIER1_CONSERVATIVE) {
                         metrics.recordDeoptTier2ToTier1();
                     }
@@ -205,6 +224,7 @@ final class JitCompilationService {
             }
         } catch (Throwable t) {
             profile.lastCompileError(t);
+
             if (profile.markPermanentDeopt(epoch) && !workerPool.isClosed() && metrics != null) {
                 metrics.recordJaninoError(t, ast, profile);
                 metrics.recordDeoptToPermanent(ast, profile, false);
@@ -212,16 +232,17 @@ final class JitCompilationService {
         }
     }
 
-    private @NonNull DefinedRunner compileAndDefine(@NonNull GeneratedSource source,
-                                                    int maxClassfileBytes) throws Throwable {
+    private @NonNull DefinedRunner compileAndDefine(@NonNull GeneratedSource source, int maxClassfileBytes) throws Throwable {
         classTracker.drainRetired();
         CompileResult compiled = bytecodeBackend.compile(source, maxClassfileBytes);
         if (compiled instanceof CompileResult.TooLarge(int bytes)) {
             return new DefinedRunner.TooLarge(bytes);
         }
+
         if (workerPool.isClosed()) {
             return DefinedRunner.CANCELLED;
         }
+
         byte[] bytecode = ((CompileResult.Compiled) compiled).bytecode();
         JitRunner runner = classLoader.defineRunner(bytecode, source.classData());
         int active = classTracker.register(runner);
@@ -230,9 +251,11 @@ final class JitCompilationService {
             classTracker.clear();
             return DefinedRunner.CANCELLED;
         }
+
         if (metrics != null) {
             metrics.recordActiveClasses(active);
         }
+
         return new DefinedRunner.Ready(runner, bytecode.length);
     }
 

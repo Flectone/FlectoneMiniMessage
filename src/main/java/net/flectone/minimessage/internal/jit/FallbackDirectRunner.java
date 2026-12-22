@@ -23,18 +23,12 @@ record FallbackDirectRunner(
 ) implements JitRunner {
 
     @Override
-    public @NonNull Component render(@NonNull JitHost host,
-                                     @NonNull TagResolver extraResolver,
-                                     @NonNull RenderOptions options) {
-        if (host.defaultFastMask() != expectedFastMask
-                || options.runCommandClickHandler() != null
-                || options.preserveOpenColorTags()) {
+    public @NonNull Component render(@NonNull JitHost host, @NonNull TagResolver extraResolver, @NonNull RenderOptions options) {
+        if (host.defaultFastMask() != expectedFastMask || options.runCommandClickHandler() != null || options.preserveOpenColorTags()) {
             return JitGuards.trap(host, template, extraResolver, options, TrapReason.FALLBACK_GUARD_FAILED);
         }
 
-        if (emptyExtraDirect
-                && extraResolver == TagResolver.empty()
-                && !RenderOptionSupport.hasRenderHooks(options)) {
+        if (emptyExtraDirect && extraResolver == TagResolver.empty() && !RenderOptionSupport.hasRenderHooks(options)) {
             host.recordFallbackDirectRender();
             return host.fallbackDeserializeDirect(template.source(), host.defaultTags(), options);
         }

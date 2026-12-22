@@ -95,6 +95,7 @@ public final class CachingTagResolver implements TagResolver {
 
         try {
             Tag tag = handler.apply(arguments, context);
+
             if (cache == null) {
                 cache = new HashMap<>(4);
             }

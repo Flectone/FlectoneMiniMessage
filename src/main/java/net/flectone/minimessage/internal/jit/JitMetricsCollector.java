@@ -88,9 +88,11 @@ public final class JitMetricsCollector {
 
     private static LongAdder @NonNull [] newAdderArray(int length) {
         LongAdder[] arr = new LongAdder[length];
+
         for (int i = 0; i < length; i++) {
             arr[i] = new LongAdder();
         }
+
         return arr;
     }
 
@@ -98,17 +100,49 @@ public final class JitMetricsCollector {
         return JitMetricsSnapshotBuilder.emptySnapshot(emptyDefaultTagsEngine, activeClasses);
     }
 
-    public void recordPlainRender() { plainRenders.increment(); }
-    public void recordTier2StaticRender() { tier2StaticRenders.increment(); }
-    public void recordTier2DynamicRender() { tier2DynamicRenders.increment(); }
-    public void recordTier1Render() { tier1Renders.increment(); }
-    public void recordFallbackDirectRender() { fallbackDirectRenders.increment(); }
-    public void recordInterpreterRender() { interpreterRenders.increment(); }
-    public void recordAdventureFallbackRender() { adventureFallbackRenders.increment(); }
-    public void recordLegacyRender() { legacyRenders.increment(); }
-    public void recordDefaultModifyingFastBail() { defaultModifyingFastBailRenders.increment(); }
-    public void recordAstCompile() { astCompiles.increment(); }
-    public void recordLegacyCacheClear() { legacyCacheClears.increment(); }
+    public void recordPlainRender() {
+        plainRenders.increment();
+    }
+
+    public void recordTier2StaticRender() {
+        tier2StaticRenders.increment();
+    }
+
+    public void recordTier2DynamicRender() {
+        tier2DynamicRenders.increment();
+    }
+
+    public void recordTier1Render() {
+        tier1Renders.increment();
+    }
+
+    public void recordFallbackDirectRender() {
+        fallbackDirectRenders.increment();
+    }
+
+    public void recordInterpreterRender() {
+        interpreterRenders.increment();
+    }
+
+    public void recordAdventureFallbackRender() {
+        adventureFallbackRenders.increment();
+    }
+
+    public void recordLegacyRender() {
+        legacyRenders.increment();
+    }
+
+    public void recordDefaultModifyingFastBail() {
+        defaultModifyingFastBailRenders.increment();
+    }
+
+    public void recordAstCompile() {
+        astCompiles.increment();
+    }
+
+    public void recordLegacyCacheClear() {
+        legacyCacheClears.increment();
+    }
 
     public void recordOptions(@NonNull RenderOptions options) {
         int mask = RenderOptionSupport.hooksMask(options);
@@ -117,16 +151,22 @@ public final class JitMetricsCollector {
         }
     }
 
-    public void recordFallback(@NonNull FallbackCause cause,
-                               @NonNull TemplateAst ast,
-                               @Nullable TemplateProfile profile) {
+    public void recordFallback(@NonNull FallbackCause cause, @NonNull TemplateAst ast, @Nullable TemplateProfile profile) {
         fallbacks[cause.ordinal()].increment();
         fallbackShapes.record(TemplateShape.describe(ast, profile), properties.metricsMaxTrackedShapes());
     }
 
-    void recordActiveClasses(int active) { peakClasses.accumulateAndGet(active, Math::max); }
-    void recordFallbackDirectPromoted() { fallbackDirectPromoted.increment(); }
-    void recordDeoptTier2ToTier1() { deoptTier2ToTier1.increment(); }
+    void recordActiveClasses(int active) {
+        peakClasses.accumulateAndGet(active, Math::max);
+    }
+
+    void recordFallbackDirectPromoted() {
+        fallbackDirectPromoted.increment();
+    }
+
+    void recordDeoptTier2ToTier1() {
+        deoptTier2ToTier1.increment();
+    }
 
     void recordCompiled(boolean isStatic, @NonNull JitTier tier, int bytecodeBytes, int opCount, long compileTimeNanos) {
         if (tier == JitTier.TIER2_SPECULATIVE) {
@@ -148,23 +188,21 @@ public final class JitMetricsCollector {
         opsCountBuckets.record(opCount);
     }
 
-    void recordReject(@NonNull JitRejectReason reason,
-                      @NonNull TemplateAst ast,
-                      @Nullable TemplateProfile profile,
-                      int bytecodeBytes) {
+    void recordReject(@NonNull JitRejectReason reason, @NonNull TemplateAst ast, @Nullable TemplateProfile profile, int bytecodeBytes) {
         rejects[reason.ordinal()].increment();
+
         if (reason == JitRejectReason.BYTECODE_TOO_LARGE && bytecodeBytes > 0) {
             bytecodeSizeBuckets.record(bytecodeBytes);
         }
+
         if (profile != null && reason == JitRejectReason.TOO_MANY_OPS) {
             opsCountBuckets.record(profile.totalOpCount());
         }
+
         deoptShapes.record(TemplateShape.describe(ast, profile), properties.metricsMaxTrackedShapes());
     }
 
-    void recordJaninoError(@NonNull Throwable error,
-                           @NonNull TemplateAst ast,
-                           @Nullable TemplateProfile profile) {
+    void recordJaninoError(@NonNull Throwable error, @NonNull TemplateAst ast, @Nullable TemplateProfile profile) {
         rejects[JitRejectReason.JANINO_ERROR.ordinal()].increment();
         janinoErrors.record(error.getClass().getSimpleName(), properties.metricsMaxErrorTypes());
         deoptShapes.record(TemplateShape.describe(ast, profile), properties.metricsMaxTrackedShapes());
@@ -172,15 +210,18 @@ public final class JitMetricsCollector {
 
     void recordProfileFeatures(@NonNull TemplateProfile profile) {
         boolean bedrockShadowed = false;
+
         for (TagSiteProfile site : profile.sites()) {
             SiteKind kind = site.snapshot().kind();
             if (kind != SiteKind.NONE) {
                 siteKinds[kind.ordinal()].increment();
             }
+
             if (site.standardTagWasShadowed()) {
                 bedrockShadowed = true;
             }
         }
+
         if (bedrockShadowed) {
             bedrockGradientTemplates.increment();
         }
@@ -192,18 +233,19 @@ public final class JitMetricsCollector {
 
     void recordTrap(@NonNull TrapReason reason, boolean poisoned) {
         traps[reason.ordinal()].increment();
+
         if (poisoned) {
             poisons[reason.ordinal()].increment();
         }
     }
 
-    void recordDeoptToPermanent(@NonNull TemplateAst ast,
-                                @Nullable TemplateProfile profile,
-                                boolean tier1Bailout) {
+    void recordDeoptToPermanent(@NonNull TemplateAst ast, @Nullable TemplateProfile profile, boolean tier1Bailout) {
         deoptToPermanent.increment();
+
         if (tier1Bailout) {
             tier1Bailouts.increment();
         }
+
         deoptShapes.record(TemplateShape.describe(ast, profile), properties.metricsMaxTrackedShapes());
     }
 
@@ -238,12 +280,8 @@ public final class JitMetricsCollector {
         );
 
         int activeClasses = activeClassesSupplier.getAsInt();
-        int peak = drain
-                ? Math.max(activeClasses, peakClasses.getAndSet(activeClasses))
-                : Math.max(activeClasses, peakClasses.get());
-        long maxCompileMs = drain
-                ? maxCompileTimeMs.getAndSet(0L)
-                : maxCompileTimeMs.get();
+        int peak = drain ? Math.max(activeClasses, peakClasses.getAndSet(activeClasses)) : Math.max(activeClasses, peakClasses.get());
+        long maxCompileMs = drain ? maxCompileTimeMs.getAndSet(0L) : maxCompileTimeMs.get();
 
         CompileStats compileStats = new CompileStats(
                 activeClasses,

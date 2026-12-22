@@ -43,8 +43,7 @@ public final class ComponentFrameAssembler {
         return buildColorizedNormalized(colorizer, normalized);
     }
 
-    public static @Nullable Component buildColorizedNormalized(@NonNull Colorizer colorizer,
-                                                               @NonNull List<Component> normalized) {
+    public static @Nullable Component buildColorizedNormalized(@NonNull Colorizer colorizer, @NonNull List<Component> normalized) {
         if (normalized.isEmpty()) return null;
 
         int size = ColorTransform.sizeOf(normalized);
@@ -61,15 +60,16 @@ public final class ComponentFrameAssembler {
         return Component.text("", Style.empty()).children(colored);
     }
 
-    public static @NonNull Component mergeWithBaseChildren(@NonNull Component base,
-                                                           @NonNull List<Component> children) {
+    public static @NonNull Component mergeWithBaseChildren(@NonNull Component base, @NonNull List<Component> children) {
         if (children.isEmpty()) {
             return base;
         }
+
         List<Component> baseChildren = base.children();
         if (baseChildren.isEmpty()) {
             return base.children(children);
         }
+
         List<Component> merged = new ArrayList<>(baseChildren.size() + children.size());
         merged.addAll(baseChildren);
         merged.addAll(children);
@@ -80,9 +80,11 @@ public final class ComponentFrameAssembler {
         if (rawChildren.length == 0) {
             return leading;
         }
+
         if (leading == null || isUnstyledEmptyLeaf(leading)) {
             return buildFrameN(Style.empty(), rawChildren);
         }
+
         Component[] all = new Component[rawChildren.length + 1];
         all[0] = leading;
         System.arraycopy(rawChildren, 0, all, 1, rawChildren.length);
@@ -94,6 +96,7 @@ public final class ComponentFrameAssembler {
         if (n0 == null) {
             return style.isEmpty() ? null : Component.text("", style);
         }
+
         return mergeFrameStyle(n0, style);
     }
 
@@ -102,10 +105,9 @@ public final class ComponentFrameAssembler {
         Component n1 = normalizeChild(style, c1);
 
         if (n0 == null) {
-            return n1 == null
-                    ? (style.isEmpty() ? null : Component.text("", style))
-                    : mergeFrameStyle(n1, style);
+            return n1 == null ? (style.isEmpty() ? null : Component.text("", style)) : mergeFrameStyle(n1, style);
         }
+
         if (n1 == null) {
             return mergeFrameStyle(n0, style);
         }
@@ -114,9 +116,11 @@ public final class ComponentFrameAssembler {
             Component only = isEmptyLeafText(n0) ? Component.empty() : n0;
             return mergeFrameStyle(only, style);
         }
+
         if (isEmptyLeafText(n0)) {
             return mergeFrameStyle(n1, style);
         }
+
         if (canJoinText(n0, n1)) {
             return mergeFrameStyle(joinText((TextComponent) n0, (TextComponent) n1), style);
         }
@@ -134,23 +138,25 @@ public final class ComponentFrameAssembler {
         if (size == 0) {
             return style.isEmpty() ? null : Component.text("", style);
         }
+
         if (size == 1) {
             return mergeFrameStyle(children.getFirst(), style);
         }
+
         return finalizeNormalized(style, children);
     }
 
     public static @NonNull List<Component> collectNormalized(@NonNull Style style, Component @NonNull [] rawChildren) {
         List<Component> children = new ArrayList<>(rawChildren.length);
+
         for (int i = 0; i < rawChildren.length; i++) {
             appendNormalized(children, style, rawChildren[i]);
         }
+
         return children;
     }
 
-    public static void appendNormalized(@NonNull List<Component> children,
-                                        @NonNull Style frameStyle,
-                                        @Nullable Component rawChild) {
+    public static void appendNormalized(@NonNull List<Component> children, @NonNull Style frameStyle, @Nullable Component rawChild) {
         Component child = normalizeChild(frameStyle, rawChild);
         if (child == null) return;
 
@@ -158,40 +164,46 @@ public final class ComponentFrameAssembler {
             children.add(child);
             return;
         }
+
         if (isEmptyLeafText(child)) {
             if (children.size() == 1 && isEmptyLeafText(children.getFirst())) {
                 children.set(0, Component.empty());
             }
+
             return;
         }
+
         if (children.size() == 1 && isEmptyLeafText(children.getFirst())) {
             children.set(0, child);
             return;
         }
+
         int lastIdx = children.size() - 1;
         Component prev = children.get(lastIdx);
         if (canJoinText(prev, child)) {
             children.set(lastIdx, joinText((TextComponent) prev, (TextComponent) child));
             return;
         }
+
         children.add(child);
     }
 
     private static @NonNull Component finalizeNormalized(@NonNull Style style, @NonNull List<Component> children) {
         Component leading = children.getFirst();
-        if (leading instanceof TextComponent leadingText
-                && !(leading instanceof VirtualComponent)
-                && leadingText.style().isEmpty()) {
+        if (leading instanceof TextComponent leadingText && !(leading instanceof VirtualComponent) && leadingText.style().isEmpty()) {
             List<Component> leadingChildren = leadingText.children();
             List<Component> rest = children.subList(1, children.size());
+
             if (leadingChildren.isEmpty()) {
                 return Component.text(leadingText.content(), style).children(rest);
             }
+
             List<Component> hoisted = new ArrayList<>(leadingChildren.size() + rest.size());
             hoisted.addAll(leadingChildren);
             hoisted.addAll(rest);
             return Component.text(leadingText.content(), style).children(hoisted);
         }
+
         return Component.text("", style).children(children);
     }
 
@@ -204,6 +216,7 @@ public final class ComponentFrameAssembler {
                 if (isUnstyledEmptyLeaf(child)) return null;
             }
         }
+
         return child;
     }
 
@@ -239,9 +252,7 @@ public final class ComponentFrameAssembler {
     public static @NonNull TextComponent joinText(@NonNull TextComponent left, @NonNull TextComponent right) {
         String combined = left.content() + right.content();
         List<Component> rightChildren = right.children();
-        return rightChildren.isEmpty()
-                ? Component.text(combined, left.style())
-                : Component.text(combined, left.style()).children(rightChildren);
+        return rightChildren.isEmpty() ? Component.text(combined, left.style()) : Component.text(combined, left.style()).children(rightChildren);
     }
 
     public static boolean hasText(@NonNull Component component) {
@@ -251,6 +262,7 @@ public final class ComponentFrameAssembler {
         for (Component child : tc.children()) {
             if (hasText(child)) return true;
         }
+
         return false;
     }
 

@@ -31,8 +31,7 @@ public record TemplateAst(
                                           @Nullable Component plainComponent,
                                           @NonNull List<TemplateOp> ops,
                                           @Nullable Set<String> presentTags) {
-        return new TemplateAst(source, plainComponent, ops,
-                presentTags != null ? presentTags : computePresentTags(ops));
+        return new TemplateAst(source, plainComponent, ops, presentTags != null ? presentTags : computePresentTags(ops));
     }
 
     public static @NonNull Set<String> computePresentTags(@NonNull List<TemplateOp> ops) {
@@ -41,10 +40,12 @@ public record TemplateAst(
         }
 
         Set<String> tags = new HashSet<>();
+
         for (TemplateOp op : ops) {
             if (op instanceof OpenTagOp open) {
                 if (!open.name().isEmpty()) {
                     tags.add(open.name());
+
                     if (open.name().startsWith("!") && open.name().length() > 1) {
                         tags.add(open.name().substring(1));
                     }

@@ -103,10 +103,7 @@ sealed abstract class LoweringFrame permits
         private final @Nullable RainbowTag rainbow;
         private final boolean bedrockAware;
 
-        ColorizerFrame(@NonNull OpenTagOp openOp,
-                       @Nullable GradientTag gradient,
-                       @Nullable RainbowTag rainbow,
-                       boolean bedrockAware) {
+        ColorizerFrame(@NonNull OpenTagOp openOp, @Nullable GradientTag gradient, @Nullable RainbowTag rainbow, boolean bedrockAware) {
             super(openOp.name(), openOp.arguments());
             this.openOp = openOp;
             this.gradient = gradient;
@@ -160,9 +157,7 @@ sealed abstract class LoweringFrame permits
 
         @Override
         protected @NonNull IrNode buildNode(boolean closedExplicitly, @NonNull List<IrNode> builtChildren) {
-            String[] forbidden = forbiddenCloseNames != null
-                    ? forbiddenCloseNames.toArray(new String[0])
-                    : spec.forbiddenCloseNames();
+            String[] forbidden = forbiddenCloseNames != null ? forbiddenCloseNames.toArray(new String[0]) : spec.forbiddenCloseNames();
             return new IrPreProcessFrame(
                     spec.op(),
                     spec.expectedValue(),

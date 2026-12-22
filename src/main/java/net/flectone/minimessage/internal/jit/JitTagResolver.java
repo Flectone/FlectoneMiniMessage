@@ -33,9 +33,7 @@ final class JitTagResolver {
         return tag == UNSUPPORTED_SENTINEL;
     }
 
-    static @Nullable Tag resolveZeroArg(@NonNull JitHost host,
-                                        @NonNull TagResolver extraResolver,
-                                        @NonNull String name) {
+    static @Nullable Tag resolveZeroArg(@NonNull JitHost host, @NonNull TagResolver extraResolver, @NonNull String name) {
         return resolveWithQueue(host, extraResolver, name, ArgumentQueues.empty());
     }
 
@@ -53,10 +51,7 @@ final class JitTagResolver {
         return resolveWithQueue(host, extraResolver, name, ArgumentQueues.of(args));
     }
 
-    static @Nullable String resolveArgValue(@NonNull JitHost host,
-                                            @NonNull TagResolver extraResolver,
-                                            @NonNull OpenTagOp op,
-                                            int argIndex) {
+    static @Nullable String resolveArgValue(@NonNull JitHost host, @NonNull TagResolver extraResolver, @NonNull OpenTagOp op, int argIndex) {
         String rawArg = op.arguments().get(argIndex);
         if (rawArg.indexOf('<') < 0) return rawArg;
 
@@ -71,11 +66,10 @@ final class JitTagResolver {
         return failed[0] ? null : expanded;
     }
 
-    static @Nullable Tag resolveDynamicArgs(@NonNull JitHost host,
-                                            @NonNull TagResolver extraResolver,
-                                            @NonNull OpenTagOp op) {
+    static @Nullable Tag resolveDynamicArgs(@NonNull JitHost host, @NonNull TagResolver extraResolver, @NonNull OpenTagOp op) {
         int size = op.arguments().size();
         ArgumentQueue queue;
+
         if (size == 0) {
             queue = ArgumentQueues.empty();
         } else if (size == 1) {
@@ -90,11 +84,13 @@ final class JitTagResolver {
             queue = ArgumentQueues.of(ArgumentQueues.createArgument(v0), ArgumentQueues.createArgument(v1));
         } else {
             List<Tag.Argument> resolved = new ArrayList<>(size);
+
             for (int i = 0; i < size; i++) {
                 String v = resolveArgValue(host, extraResolver, op, i);
                 if (v == null) return UNSUPPORTED_SENTINEL;
                 resolved.add(ArgumentQueues.createArgument(v));
             }
+
             queue = ArgumentQueues.of(resolved);
         }
 
@@ -102,6 +98,7 @@ final class JitTagResolver {
         if (tag == null && op.unquotedDynamicArgMask() != 0) {
             return UNSUPPORTED_SENTINEL;
         }
+
         return tag;
     }
 
@@ -124,6 +121,7 @@ final class JitTagResolver {
                                                   @NonNull String name,
                                                   @NonNull ArgumentQueue queue) {
         Context ctx = host.context();
+
         try {
             if (extraResolver != TagResolver.empty() && extraResolver.has(name)) {
                 Tag tag = extraResolver.resolve(name, queue, ctx);

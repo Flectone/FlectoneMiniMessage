@@ -69,21 +69,17 @@ public final class ZeroMiniMessage implements AutoCloseable {
 
     @Builder
     private ZeroMiniMessage(@Nullable MiniMessage miniMessage,
-                                @Nullable TagResolver tags,
-                                @Nullable LegacyColorConverter legacyConverter,
-                                @Nullable TemplateCache templateCache,
-                                @Nullable RenderOptions defaultOptions,
-                                @Nullable ZeroMiniMessageProperties properties) {
+                            @Nullable TagResolver tags,
+                            @Nullable LegacyColorConverter legacyConverter,
+                            @Nullable TemplateCache templateCache,
+                            @Nullable RenderOptions defaultOptions,
+                            @Nullable ZeroMiniMessageProperties properties) {
         this.properties = properties != null ? properties : ZeroMiniMessageProperties.fromEnvironment();
         this.jitEnabled = this.properties.jitEnabled();
         this.defaultTags = tags != null ? tags : StandardTags.defaults();
         this.defaultFastMask = StandardTagIndex.fastStandardTagsMask(this.defaultTags);
-        this.fallbackMiniMessage = miniMessage != null
-                ? miniMessage
-                : MiniMessage.builder().tags(TagResolver.empty()).build();
-        this.serializerMiniMessage = miniMessage != null
-                ? miniMessage
-                : MiniMessage.builder().tags(this.defaultTags).build();
+        this.fallbackMiniMessage = miniMessage != null ? miniMessage : MiniMessage.builder().tags(TagResolver.empty()).build();
+        this.serializerMiniMessage = miniMessage != null ? miniMessage : MiniMessage.builder().tags(this.defaultTags).build();
         this.legacyConverter = legacyConverter != null ? legacyConverter : LegacyColorConverter.DEFAULT;
         TemplateCache resolvedCache = templateCache != null
                 ? templateCache
@@ -100,8 +96,7 @@ public final class ZeroMiniMessage implements AutoCloseable {
                 : null;
         EngineResources resources = new EngineResources(resolvedCache, this.properties, this.jitEnabled, this.metrics);
         this.lifecycle = new AtomicReference<>(new Open(resources));
-        this.closedFallbackCompiler = new TemplateCompiler(
-                this.properties.toBuilder().colorCacheSize(0).build());
+        this.closedFallbackCompiler = new TemplateCompiler(this.properties.toBuilder().colorCacheSize(0).build());
         this.context = AdventureContextBridge.captureContext(this.fallbackMiniMessage);
         this.jitHost = new EngineJitHost(this);
     }
@@ -226,12 +221,14 @@ public final class ZeroMiniMessage implements AutoCloseable {
             if (cached != null) {
                 return deserializeWithResources(res, cached, resolver, options);
             }
+
             if (res.matchesKnownModifyingPrefix(prepared)) {
                 if (metrics != null) {
                     metrics.recordOptions(options);
                     metrics.recordDefaultModifyingFastBail();
                     metrics.recordAdventureFallbackRender();
                 }
+
                 return fallbackDeserialize(prepared, defaultTags, options);
             }
         }
@@ -246,36 +243,46 @@ public final class ZeroMiniMessage implements AutoCloseable {
         if (metrics != null) {
             metrics.recordLegacyRender();
         }
+
         if (res != null && res.hasLegacyCache()) {
             CompiledTemplate cached = res.getCachedLegacy(message);
             if (cached != null) {
                 return deserializeWithResources(res, cached, resolver, options);
             }
+
             CompiledTemplate compiled = compileWithResources(res, legacyConverter.convert(message));
             if (res.putCachedLegacy(message, compiled) && metrics != null) {
                 metrics.recordLegacyCacheClear();
             }
+
             return deserializeWithResources(res, compiled, resolver, options);
         }
+
         return deserializeWithResources(res, compileWithResources(res, legacyConverter.convert(message)), resolver, options);
     }
 
     private @NonNull CompiledTemplate compileWithResources(@Nullable EngineResources res, @NonNull String message) {
         if (message.isEmpty()) return CompiledTemplate.EMPTY;
+
         if (res == null) {
             CompiledTemplate compiled = closedFallbackCompiler.compile(message);
+
             if (metrics != null) {
                 metrics.recordAstCompile();
             }
+
             return compiled;
         }
+
         CompiledTemplate cached = res.getCachedTemplate(message);
         if (cached != null) return cached;
 
         CompiledTemplate compiled = res.compileTemplate(message);
+
         if (metrics != null) {
             metrics.recordAstCompile();
         }
+
         res.putCachedTemplate(message, compiled);
         return compiled;
     }
@@ -301,6 +308,7 @@ public final class ZeroMiniMessage implements AutoCloseable {
             if (metrics != null) {
                 metrics.recordPlainRender();
             }
+
             return plain;
         }
 
@@ -328,6 +336,7 @@ public final class ZeroMiniMessage implements AutoCloseable {
         if (jit != null) {
             jit.recordTrap(jitHost, template, template.ast(), res.existingProfile(template), reason);
         }
+
         return deserializeInterpreted(res, template, extraResolver, options, false);
     }
 
@@ -339,10 +348,12 @@ public final class ZeroMiniMessage implements AutoCloseable {
         JitEngine jit = jitEnabled && res != null ? res.jit() : null;
         TemplateProfile profile = jit != null ? res.existingProfile(template) : null;
         boolean collectProfile = false;
+
         if (allowProfileAndPromote && jit != null) {
             if (profile == null && template.incrementHits() >= properties.jitProfileStartThreshold()) {
                 profile = res.getOrCreateProfile(template);
             }
+
             if (profile != null) {
                 collectProfile = jit.beginInterpreterRender(jitHost, template, template.ast(), profile, options);
             }
@@ -360,6 +371,7 @@ public final class ZeroMiniMessage implements AutoCloseable {
         OpenTagOp triggerOp = null;
         FallbackTriggerKind triggerKind = FallbackTriggerKind.NONE;
         FallbackCause fallbackCause = FallbackCause.OTHER;
+
         try {
             TemplateRenderer renderer = new TemplateRenderer(
                     effectiveResolver,
@@ -376,8 +388,10 @@ public final class ZeroMiniMessage implements AutoCloseable {
                 if (metrics != null) {
                     metrics.recordInterpreterRender();
                 }
+
                 return rendered;
             }
+
             modifyingTag = renderer.modifyingTagName();
             triggerOp = renderer.fallbackTriggerOp();
             triggerKind = renderer.fallbackTriggerKind();
@@ -456,10 +470,9 @@ public final class ZeroMiniMessage implements AutoCloseable {
      */
     public @NonNull JitMetricsSnapshot metricsSnapshot() {
         if (metrics == null) {
-            return JitMetricsCollector.emptySnapshot(
-                    defaultTags == TagResolver.empty(),
-                    activeJitClassCount());
+            return JitMetricsCollector.emptySnapshot(defaultTags == TagResolver.empty(), activeJitClassCount());
         }
+
         return metrics.snapshot();
     }
 
@@ -473,10 +486,9 @@ public final class ZeroMiniMessage implements AutoCloseable {
      */
     public @NonNull JitMetricsSnapshot drainMetricsSnapshot() {
         if (metrics == null) {
-            return JitMetricsCollector.emptySnapshot(
-                    defaultTags == TagResolver.empty(),
-                    activeJitClassCount());
+            return JitMetricsCollector.emptySnapshot(defaultTags == TagResolver.empty(), activeJitClassCount());
         }
+
         return metrics.drainSnapshot();
     }
 

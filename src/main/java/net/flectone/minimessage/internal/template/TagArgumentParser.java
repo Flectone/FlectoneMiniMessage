@@ -17,11 +17,7 @@ final class TagArgumentParser {
     private TagArgumentParser() {
     }
 
-    static void appendUnescapedText(@NonNull String source,
-                                    int start,
-                                    int end,
-                                    boolean hasBackslash,
-                                    @NonNull StringBuilder out) {
+    static void appendUnescapedText(@NonNull String source, int start, int end, boolean hasBackslash, @NonNull StringBuilder out) {
         if (!hasBackslash) {
             out.append(source, start, end);
             return;
@@ -38,6 +34,7 @@ final class TagArgumentParser {
             } else {
                 i++;
             }
+
             i = source.indexOf('\\', i);
         }
 
@@ -79,6 +76,7 @@ final class TagArgumentParser {
                     if (i + 2 < source.length() && source.charAt(i + 1) == '/' && source.charAt(i + 2) == '/') {
                         continue;
                     }
+
                     unquotedDynamicMask |= addPart(parts, source, marker, i);
                     lastTokenEnd = i;
                     marker = i + 1;
@@ -105,22 +103,19 @@ final class TagArgumentParser {
         return new SplitResult(parts, unquotedDynamicMask);
     }
 
-    private static int addPart(@NonNull List<String> parts,
-                               @NonNull String source,
-                               int partStart,
-                               int partEnd) {
+    private static int addPart(@NonNull List<String> parts, @NonNull String source, int partStart, int partEnd) {
         int partIdx = parts.size();
         String value = partStart == partEnd ? "" : unquoteAndEscape(source, partStart, partEnd);
         parts.add(value);
+
         if (partIdx >= 1 && partIdx <= 31 && partStart < partEnd) {
             char first = source.charAt(partStart);
-            boolean fullyQuoted = (first == '\'' || first == '"')
-                    && partEnd - partStart >= 2
-                    && source.charAt(partEnd - 1) == first;
+            boolean fullyQuoted = (first == '\'' || first == '"') && partEnd - partStart >= 2 && source.charAt(partEnd - 1) == first;
             if (!fullyQuoted && value.indexOf('<') >= 0) {
                 return 1 << (partIdx - 1);
             }
         }
+
         return 0;
     }
 
@@ -137,6 +132,7 @@ final class TagArgumentParser {
         if (!isValidTagNameRange(source, marker + 1, colonPos)) return -1;
 
         int argIndex = 0;
+
         for (int k = colonPos; k < nestedStart; k++) {
             if (source.charAt(k) == ':') {
                 argIndex++;
@@ -145,8 +141,10 @@ final class TagArgumentParser {
         }
 
         char inQuote = 0;
+
         for (int pos = nestedStart; pos < length; pos++) {
             char c = source.charAt(pos);
+
             if (inQuote != 0) {
                 if (c == '\\' && pos + 1 < length) {
                     char next = source.charAt(pos + 1);
@@ -155,33 +153,40 @@ final class TagArgumentParser {
                         continue;
                     }
                 }
+
                 if (c == inQuote) {
                     inQuote = 0;
                 }
+
                 continue;
             }
 
             if (c == '\\' && pos + 1 < length && source.charAt(pos + 1) == '<') {
                 return -1;
             }
+
             if (c == '\'' || c == '"') {
                 if (source.indexOf(c, pos + 1) == -1) return -1;
                 inQuote = c;
                 continue;
             }
+
             if (c == '<') {
                 int innerEnd = findNestedSimpleTagEnd(source, pos, length);
                 if (innerEnd < 0) return -1;
                 pos = innerEnd;
                 continue;
             }
+
             if (c == ':') {
                 if (!(pos + 2 < length && source.charAt(pos + 1) == '/' && source.charAt(pos + 2) == '/')) {
                     argIndex++;
                     if (argIndex > 30) return -1;
                 }
+
                 continue;
             }
+
             if (c == '>') {
                 return pos;
             }
@@ -195,8 +200,10 @@ final class TagArgumentParser {
 
         char quote = 0;
         int nameEnd = -1;
+
         for (int i = start + 1; i < limit; i++) {
             char c = source.charAt(i);
+
             if (quote != 0) {
                 if (c == '\\' && i + 1 < limit) {
                     char next = source.charAt(i + 1);
@@ -205,27 +212,33 @@ final class TagArgumentParser {
                         continue;
                     }
                 }
+
                 if (c == quote) {
                     quote = 0;
                 }
+
                 continue;
             }
 
             if (c == '\\' && i + 1 < limit && source.charAt(i + 1) == '<') {
                 return -1;
             }
+
             if (c == '<') {
                 return -1;
             }
+
             if (c == '\'' || c == '"') {
                 if (source.indexOf(c, i + 1) == -1) return -1;
                 quote = c;
                 continue;
             }
+
             if (c == ':' && nameEnd < 0) {
                 nameEnd = i;
                 continue;
             }
+
             if (c == '>') {
                 int endOfName = nameEnd >= 0 ? nameEnd : (i > start + 1 && source.charAt(i - 1) == '/' ? i - 1 : i);
                 return isValidTagNameRange(source, start + 1, endOfName) ? i : -1;
@@ -248,6 +261,7 @@ final class TagArgumentParser {
                 return false;
             }
         }
+
         return true;
     }
 
@@ -277,6 +291,7 @@ final class TagArgumentParser {
 
         StringBuilder out = new StringBuilder(contentEnd - contentStart);
         int lastCopy = contentStart;
+
         for (int i = contentStart; i < contentEnd; i++) {
             if (text.charAt(i) == '\\' && i + 1 < contentEnd) {
                 char next = text.charAt(i + 1);
@@ -291,6 +306,7 @@ final class TagArgumentParser {
         if (lastCopy < contentEnd) {
             out.append(text, lastCopy, contentEnd);
         }
+
         return out.toString();
     }
 
@@ -306,6 +322,7 @@ final class TagArgumentParser {
                 return false;
             }
         }
+
         return true;
     }
 

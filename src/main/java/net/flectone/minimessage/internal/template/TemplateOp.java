@@ -62,14 +62,15 @@ public sealed interface TemplateOp permits TemplateOp.LiteralOp, TemplateOp.Open
             this.standardTag = standardTag;
             this.compiled = compiled;
             this.siteIndex = siteIndex;
-            this.staticArgs = arguments.isEmpty()
-                    ? List.of()
-                    : arguments.stream().map(ArgumentQueues::createArgument).toList();
+            this.staticArgs = arguments.isEmpty() ? List.of() : arguments.stream().map(ArgumentQueues::createArgument).toList();
+
             if (hasDynamicArgs && !arguments.isEmpty()) {
                 String[] names = new String[arguments.size()];
+
                 for (int i = 0; i < arguments.size(); i++) {
                     names[i] = extractSingleSimpleTagName(arguments.get(i));
                 }
+
                 this.singleDynamicArgTagNames = names;
             } else {
                 this.singleDynamicArgTagNames = EMPTY_STRINGS;
@@ -77,9 +78,7 @@ public sealed interface TemplateOp permits TemplateOp.LiteralOp, TemplateOp.Open
         }
 
         public @Nullable String singleDynamicArgTagName(int argIndex) {
-            return argIndex >= 0 && argIndex < singleDynamicArgTagNames.length
-                    ? singleDynamicArgTagNames[argIndex]
-                    : null;
+            return argIndex >= 0 && argIndex < singleDynamicArgTagNames.length ? singleDynamicArgTagNames[argIndex] : null;
         }
 
         private static @Nullable String extractSingleSimpleTagName(@NonNull String arg) {
@@ -87,12 +86,14 @@ public sealed interface TemplateOp permits TemplateOp.LiteralOp, TemplateOp.Open
             if (len < 3 || arg.charAt(0) != '<' || arg.charAt(len - 1) != '>') return null;
             char first = arg.charAt(1);
             if (first == '/') return null;
+
             for (int i = 1; i < len - 1; i++) {
                 char c = arg.charAt(i);
                 if (c == '<' || c == '>' || c == ':' || c == '\'' || c == '"' || c == '\\' || c == '/' || c <= ' ') {
                     return null;
                 }
             }
+
             return arg.substring(1, len - 1).toLowerCase(Locale.ROOT);
         }
 

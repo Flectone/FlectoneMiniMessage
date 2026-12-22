@@ -58,12 +58,12 @@ public final class RenderOptionSupport {
                                                            @NonNull RenderOptions options) {
         Predicate<String> missingPredicate = options.missingTagPredicate();
         Function<String, ClickEvent<?>> runHandler = options.runCommandClickHandler();
-        boolean overrideClick = runHandler != null
-                && StandardTagIndex.isStandardOwner(fallbackBaseTags, base, "click", StandardTag.CLICK);
+        boolean overrideClick = runHandler != null && StandardTagIndex.isStandardOwner(fallbackBaseTags, base, "click", StandardTag.CLICK);
 
         if (missingPredicate == null && !overrideClick) {
             return base;
         }
+
         if (!overrideClick || fallbackBaseTags == TagResolver.empty()) {
             return new FallbackTagResolver(
                     base,
@@ -88,6 +88,7 @@ public final class RenderOptionSupport {
             String action = arguments.pop().lowerValue();
             if ("run_command".equals(action) && arguments.hasNext()) {
                 String command = arguments.pop().value();
+
                 try {
                     ClickEvent<?> event = runCommandHandler.apply(command);
                     return event != null ? Tag.styling(event) : null;
@@ -95,8 +96,10 @@ public final class RenderOptionSupport {
                     return null;
                 }
             }
+
             arguments.reset();
         }
+
         return fallbackClickResolver.resolve("click", arguments, ctx);
     }
 
@@ -109,9 +112,11 @@ public final class RenderOptionSupport {
         if (missingPredicate == null || !missingPredicate.test(name)) {
             return false;
         }
+
         if (options.ignoreStraySelfClosingTags()) {
             return true;
         }
+
         Tag replacement = options.missingTagReplacement();
         return !(replacement instanceof Inserting inserting && !inserting.allowsChildren());
     }
@@ -124,9 +129,8 @@ public final class RenderOptionSupport {
         if (resolvedTag == ParserDirective.RESET) {
             return true;
         }
-        return options.ignoreStraySelfClosingTags()
-                && resolvedTag instanceof Inserting inserting
-                && !inserting.allowsChildren();
+
+        return options.ignoreStraySelfClosingTags() && resolvedTag instanceof Inserting inserting && !inserting.allowsChildren();
     }
 
     private static final class FallbackTagResolver implements TagResolver {
@@ -151,6 +155,7 @@ public final class RenderOptionSupport {
             if (runCommandHandler != null && "click".equals(name)) {
                 return resolveRunCommandClick(arguments, ctx, runCommandHandler, delegate);
             }
+
             if (delegate.has(name)) {
                 try {
                     return delegate.resolve(name, arguments, ctx);
@@ -162,9 +167,11 @@ public final class RenderOptionSupport {
                     throw ctx.newException("Exception thrown while parsing <" + name + ">", e, arguments);
                 }
             }
+
             if (missingPredicate != null && missingPredicate.test(name)) {
                 return replacement;
             }
+
             return null;
         }
 

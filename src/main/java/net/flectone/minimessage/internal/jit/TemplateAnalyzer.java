@@ -36,9 +36,11 @@ final class TemplateAnalyzer {
 
     private static void walk(@NonNull List<TemplateOp> ops, @NonNull Accumulator acc) {
         acc.addOps(ops.size());
+
         for (TemplateOp op : ops) {
             if (op instanceof OpenTagOp open) {
                 acc.recordOpenTag(open);
+
                 if (open.compiled() instanceof HoverTag hover && hover.staticStyle() == null) {
                     walk(hover.ast().ops(), acc);
                 }
@@ -67,19 +69,23 @@ final class TemplateAnalyzer {
 
         private void recordOpenTag(@NonNull OpenTagOp open) {
             siteCount++;
+
             if (open.unquotedDynamicArgMask() != 0) {
                 hasUnquotedNestedArgs = true;
             }
+
             if (open.standardTag() != null) {
                 requiredStandardMask |= StandardTagIndex.bit(open.standardTag());
                 stdEntries.putIfAbsent(open.name(), open.standardTag());
             }
+
             if (open.compiled() == null || open.compiled() instanceof InvalidTag) {
                 staticallyStandardOnly = false;
             } else if (open.compiled() instanceof ClickTag click) {
                 if ("run_command".equals(click.action())) {
                     hasRunCommandClick = true;
                 }
+
                 if (click.dynamicValue()) {
                     staticallyStandardOnly = false;
                 }
@@ -92,6 +98,7 @@ final class TemplateAnalyzer {
             if (close.standardTag() != null) {
                 requiredStandardMask |= StandardTagIndex.bit(close.standardTag());
                 stdEntries.putIfAbsent(close.name(), close.standardTag());
+
                 if (close.standardTag() == StandardTag.NEWLINE) {
                     hasStrayCloseSensitiveTags = true;
                 }
@@ -105,6 +112,7 @@ final class TemplateAnalyzer {
         private @NonNull TemplateMetadata toMetadata() {
             String[] reqNames;
             StandardTag[] reqTags;
+
             if (stdEntries.isEmpty()) {
                 reqNames = EMPTY_STRINGS;
                 reqTags = EMPTY_STD_TAGS;
@@ -112,6 +120,7 @@ final class TemplateAnalyzer {
                 reqNames = new String[stdEntries.size()];
                 reqTags = new StandardTag[stdEntries.size()];
                 int i = 0;
+
                 for (Map.Entry<String, StandardTag> entry : stdEntries.entrySet()) {
                     reqNames[i] = entry.getKey();
                     reqTags[i] = entry.getValue();

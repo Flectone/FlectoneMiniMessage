@@ -72,12 +72,14 @@ final class JitMetricsSnapshotBuilder {
                                                                       int startIndex,
                                                                       boolean drain) {
         Map<String, Long> map = new LinkedHashMap<>();
+
         for (int i = startIndex; i < values.length; i++) {
             long val = read(adders[i], drain);
             if (val > 0) {
                 map.put(values[i].name(), val);
             }
         }
+
         return Collections.unmodifiableMap(map);
     }
 
@@ -90,6 +92,7 @@ final class JitMetricsSnapshotBuilder {
         long runCmd = 0;
         long removeMissing = 0;
         long ignoreStray = 0;
+
         for (int mask = 1; mask < optionHookCombos.length; mask++) {
             long count = read(optionHookCombos[mask], drain);
             if (count == 0) continue;
@@ -98,6 +101,7 @@ final class JitMetricsSnapshotBuilder {
             if ((mask & 4) != 0) removeMissing += count;
             if ((mask & 8) != 0) ignoreStray += count;
         }
+
         return new FeatureStats(
                 unquotedNestedArgs,
                 strayCustomClose,

@@ -34,10 +34,7 @@ final class JitWorkerPool {
     JitWorkerPool(int queueCapacity, long idleTimeoutSeconds) {
         this.queue = new ArrayBlockingQueue<>(queueCapacity);
         ThreadFactory factory = runnable -> {
-            Thread worker = Thread.ofPlatform()
-                    .daemon(true)
-                    .name("zero-mm-jit")
-                    .unstarted(runnable);
+            Thread worker = Thread.ofPlatform().daemon(true).name("zero-mm-jit").unstarted(runnable);
             worker.setUncaughtExceptionHandler((t, e) -> {
                 // Never propagate background JIT errors
             });
@@ -68,6 +65,7 @@ final class JitWorkerPool {
             task.onCancel();
             return false;
         }
+
         try {
             executor.execute(task);
             return true;
@@ -79,14 +77,17 @@ final class JitWorkerPool {
 
     void awaitIdle(long timeoutMs) {
         long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
+
         while (!closed.get()) {
             if (executor.getPoolSize() == 0 && queue.isEmpty()) {
                 return;
             }
+
             long remainingNanos = deadlineNanos - System.nanoTime();
             if (remainingNanos <= 0L) {
                 return;
             }
+
             try {
                 Future<?> barrier = executor.submit(() -> {
                 });
@@ -96,7 +97,9 @@ final class JitWorkerPool {
                 if (closed.get()) {
                     return;
                 }
+
                 LockSupport.parkNanos(Math.min(remainingNanos, FULL_QUEUE_BACKOFF_NANOS));
+
                 if (Thread.interrupted()) {
                     Thread.currentThread().interrupt();
                     return;
@@ -114,6 +117,7 @@ final class JitWorkerPool {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
+
         List<Runnable> dropped = executor.shutdownNow();
         for (Runnable r : dropped) {
             if (r instanceof CancellableTask task) {
@@ -122,6 +126,7 @@ final class JitWorkerPool {
                 future.cancel(false);
             }
         }
+
         try {
             executor.awaitTermination(2000L, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {

@@ -178,6 +178,7 @@ public record ZeroMiniMessageProperties(
         if (value != null && !value.isBlank()) {
             return value.trim();
         }
+
         value = envLookup.apply(toEnvKey(propertyKey));
         return value != null && !value.isBlank() ? value.trim() : null;
     }
@@ -200,6 +201,7 @@ public record ZeroMiniMessageProperties(
                                 int min) {
         String raw = readRaw(propLookup, envLookup, key);
         if (raw == null) return fallback;
+
         try {
             int parsed = Integer.parseInt(raw);
             return parsed >= min ? parsed : fallback;
@@ -215,6 +217,7 @@ public record ZeroMiniMessageProperties(
                                   long min) {
         String raw = readRaw(propLookup, envLookup, key);
         if (raw == null) return fallback;
+
         try {
             long parsed = Long.parseLong(raw);
             return parsed >= min ? parsed : fallback;

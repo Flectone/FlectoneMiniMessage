@@ -27,30 +27,29 @@ final class ExecutionTransitions {
         if (!(current instanceof ExecutionState.Profiling p) || p.compileInFlight()) {
             return new TransitionResult<>(null, ClaimOutcome.NOT_ELIGIBLE);
         }
+
         if (p.recompileCount() >= maxRecompiles) {
-            ExecutionState next = new ExecutionState.PermanentDeopt(
-                    p.epoch() + 1, p.poisonMask(), p.recompileCount());
+            ExecutionState next = new ExecutionState.PermanentDeopt(p.epoch() + 1, p.poisonMask(), p.recompileCount());
             return new TransitionResult<>(next, ClaimOutcome.EXHAUSTED_TO_PERMANENT);
         }
-        ExecutionState next = new ExecutionState.Profiling(
-                p.epoch(), p.poisonMask(), p.recompileCount(), true, p.conservativeBackup());
+
+        ExecutionState next = new ExecutionState.Profiling(p.epoch(), p.poisonMask(), p.recompileCount(), true, p.conservativeBackup());
         return new TransitionResult<>(next, ClaimOutcome.CLAIMED);
     }
 
     static @Nullable ExecutionState releaseCompileClaim(@NonNull ExecutionState current, int expectedEpoch) {
-        if (!(current instanceof ExecutionState.Profiling p)
-                || p.epoch() != expectedEpoch
-                || !p.compileInFlight()) {
+        if (!(current instanceof ExecutionState.Profiling p) || p.epoch() != expectedEpoch || !p.compileInFlight()) {
             return null;
         }
-        return new ExecutionState.Profiling(
-                p.epoch(), p.poisonMask(), p.recompileCount(), false, p.conservativeBackup());
+
+        return new ExecutionState.Profiling(p.epoch(), p.poisonMask(), p.recompileCount(), false, p.conservativeBackup());
     }
 
     static @Nullable ExecutionState markTooManyOpsPermanent(@NonNull ExecutionState current) {
         if (!(current instanceof ExecutionState.Profiling p)) {
             return null;
         }
+
         return new ExecutionState.PermanentDeopt(p.epoch() + 1, p.poisonMask(), p.recompileCount());
     }
 
@@ -58,6 +57,7 @@ final class ExecutionTransitions {
         if (!(current instanceof ExecutionState.Profiling p) || p.epoch() != expectedEpoch) {
             return null;
         }
+
         return new ExecutionState.PermanentDeopt(p.epoch() + 1, p.poisonMask(), p.recompileCount());
     }
 
@@ -69,20 +69,18 @@ final class ExecutionTransitions {
         if (!(current instanceof ExecutionState.Profiling p) || p.epoch() != expectedEpoch) {
             return null;
         }
+
         return targetTier == JitTier.TIER1_CONSERVATIVE
                 ? new ExecutionState.Tier1(p.epoch() + 1, p.poisonMask(), p.recompileCount() + 1, fastBaseline, runner)
                 : new ExecutionState.Tier2(p.epoch() + 1, p.poisonMask(), p.recompileCount() + 1, fastBaseline, runner, p.conservativeBackup());
     }
 
-    static @Nullable ExecutionState installFallbackDirect(@NonNull ExecutionState current,
-                                                          @NonNull JitRunner runner) {
-        if (current.runner() != null
-                || current.isPoisoned(PoisonFlags.FALLBACK_DIRECT)
-                || current instanceof ExecutionState.PermanentDeopt) {
+    static @Nullable ExecutionState installFallbackDirect(@NonNull ExecutionState current, @NonNull JitRunner runner) {
+        if (current.runner() != null || current.isPoisoned(PoisonFlags.FALLBACK_DIRECT) || current instanceof ExecutionState.PermanentDeopt) {
             return null;
         }
-        return new ExecutionState.FallbackDirect(
-                current.epoch() + 1, current.poisonMask(), current.recompileCount(), runner);
+
+        return new ExecutionState.FallbackDirect(current.epoch() + 1, current.poisonMask(), current.recompileCount(), runner);
     }
 
     static @NonNull TransitionResult<TrapOutcome> onTrap(@NonNull ExecutionState current,
@@ -94,10 +92,10 @@ final class ExecutionTransitions {
 
         if (current.isPoisoned(reason.poisonBit())) {
             if (current instanceof ExecutionState.Tier1 && TrapPolicy.shouldBailoutTier1(window, totalFast)) {
-                ExecutionState next = new ExecutionState.PermanentDeopt(
-                        current.epoch() + 1, current.poisonMask(), current.recompileCount());
+                ExecutionState next = new ExecutionState.PermanentDeopt(current.epoch() + 1, current.poisonMask(), current.recompileCount());
                 return new TransitionResult<>(next, TrapOutcome.TIER1_BAILOUT);
             }
+
             return new TransitionResult<>(null, TrapOutcome.NONE);
         }
 
@@ -106,21 +104,23 @@ final class ExecutionTransitions {
         }
 
         int newPoison = current.poisonMask() | reason.poisonBit();
+
         if (current instanceof ExecutionState.PermanentDeopt) {
-            ExecutionState next = new ExecutionState.PermanentDeopt(
-                    current.epoch() + 1, newPoison, current.recompileCount());
+            ExecutionState next = new ExecutionState.PermanentDeopt(current.epoch() + 1, newPoison, current.recompileCount());
             return new TransitionResult<>(next, new TrapOutcome(true, false, false, false, false));
         }
+
         if (current instanceof ExecutionState.Tier2 t2 && t2.conservativeBackup() != null) {
             ExecutionState next = new ExecutionState.Tier1(
                     current.epoch() + 1, newPoison, current.recompileCount(), nowFast, t2.conservativeBackup());
             return new TransitionResult<>(next, new TrapOutcome(true, true, false, false, false));
         }
+
         if (current.recompileCount() >= maxRecompiles) {
-            ExecutionState next = new ExecutionState.PermanentDeopt(
-                    current.epoch() + 1, newPoison, current.recompileCount());
+            ExecutionState next = new ExecutionState.PermanentDeopt(current.epoch() + 1, newPoison, current.recompileCount());
             return new TransitionResult<>(next, new TrapOutcome(true, false, true, false, false));
         }
+
         ExecutionState next = new ExecutionState.Profiling(
                 current.epoch() + 1, newPoison, current.recompileCount(), false, current.conservativeBackup());
         return new TransitionResult<>(next, new TrapOutcome(true, false, false, false, true));

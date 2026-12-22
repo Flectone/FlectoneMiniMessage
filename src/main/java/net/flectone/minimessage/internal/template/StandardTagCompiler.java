@@ -53,12 +53,14 @@ final class StandardTagCompiler {
                                          @NonNull NestedAstParser nestedParser) {
         if (standardTag == StandardTag.HOVER) {
             if (unquotedDynamicArgMask != 0) return null;
+
             if (arguments.size() >= 2 && arguments.get(0).equalsIgnoreCase("show_text") && hoverDepth < maxHoverCompileDepth) {
                 TemplateAst inner = nestedParser.parse(arguments.get(1), hoverDepth + 1);
                 Component innerPlain = inner.plainComponent();
                 Style staticStyle = innerPlain != null ? Style.style(HoverEvent.showText(innerPlain)) : null;
                 return new HoverTag(inner, staticStyle);
             }
+
             return null;
         }
 
@@ -67,6 +69,7 @@ final class StandardTagCompiler {
                 ClickTag click = compileClick(arguments, hasDynamicArgs);
                 if (click != null) return click;
             }
+
             return hasDynamicArgs ? null : InvalidTag.INSTANCE;
         }
 
@@ -107,6 +110,7 @@ final class StandardTagCompiler {
             if (arguments.isEmpty()) return null;
             return colorLookup.apply(arguments.getFirst().toLowerCase(Locale.ROOT));
         }
+
         return colorLookup.apply(name);
     }
 
@@ -149,9 +153,11 @@ final class StandardTagCompiler {
                 } catch (NumberFormatException ignored) {
                     return null;
                 }
+
                 if (phase < -1.0 || phase > 1.0) return null;
                 break;
             }
+
             return null;
         }
 
@@ -171,6 +177,7 @@ final class StandardTagCompiler {
                 reversed = true;
                 value = value.substring(1);
             }
+
             if (!value.isEmpty()) {
                 try {
                     phase = Integer.parseInt(value);
@@ -179,6 +186,7 @@ final class StandardTagCompiler {
                 }
             }
         }
+
         return new RainbowTag(reversed, phase / 10.0);
     }
 
@@ -196,6 +204,7 @@ final class StandardTagCompiler {
                 } catch (NumberFormatException ignored) {
                     return null;
                 }
+
                 if (phase < -1.0 || phase > 1.0) return null;
             }
         }
@@ -226,9 +235,11 @@ final class StandardTagCompiler {
                 } catch (NumberFormatException ignored) {
                     return null;
                 }
+
                 if (phase < -1.0f || phase > 1.0f) return null;
                 break;
             }
+
             return null;
         }
 
@@ -283,6 +294,7 @@ final class StandardTagCompiler {
         if (textColor == null) return null;
 
         float alpha = 0.25f;
+
         if (arguments.size() >= 2) {
             try {
                 alpha = (float) Double.parseDouble(arguments.get(1));

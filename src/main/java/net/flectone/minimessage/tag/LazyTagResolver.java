@@ -91,6 +91,7 @@ public final class LazyTagResolver implements TagResolver {
                 if (tag != null) return tag;
             } catch (ParsingException e) {
                 arguments.reset();
+
                 if (thrown == null) {
                     thrown = e;
                 } else {
@@ -99,6 +100,7 @@ public final class LazyTagResolver implements TagResolver {
             } catch (Exception e) {
                 arguments.reset();
                 ParsingException error = ctx.newException("Exception thrown while parsing <" + name + ">", e, arguments);
+
                 if (thrown == null) {
                     thrown = error;
                 } else {

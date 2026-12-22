@@ -81,9 +81,7 @@ final class EngineJitHost implements JitHost {
     }
 
     @Override
-    public @NonNull Component fallbackDeserializeDirect(@NonNull String source,
-                                                        @NonNull TagResolver resolver,
-                                                        @NonNull RenderOptions options) {
+    public @NonNull Component fallbackDeserializeDirect(@NonNull String source, @NonNull TagResolver resolver, @NonNull RenderOptions options) {
         return engine.fallbackDeserializeDirect(source, resolver, options);
     }
 

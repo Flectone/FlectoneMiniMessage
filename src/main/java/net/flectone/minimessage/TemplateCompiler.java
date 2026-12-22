@@ -49,6 +49,7 @@ final class TemplateCompiler {
         if (color != null && cache != null) {
             cache.put(value, color);
         }
+
         return color;
     }
 

@@ -110,6 +110,7 @@ final class EngineResources {
         if (bound != null && bound.ownerToken() == ownerToken) {
             return bound.profile();
         }
+
         return slotMap != null ? slotMap.get(template) : null;
     }
 
@@ -118,9 +119,11 @@ final class EngineResources {
         if (bound != null && bound.ownerToken() == ownerToken) {
             return bound.profile();
         }
+
         if (slotMap == null) {
             return new TemplateProfile(template.ast());
         }
+
         TemplateProfile profile = slotMap.computeIfAbsent(template, t -> new TemplateProfile(t.ast()));
         template.bindSlot(new CompiledTemplate.BoundSlot(ownerToken, profile));
         return profile;
@@ -128,6 +131,7 @@ final class EngineResources {
 
     void invalidateCaches() {
         templateCache.invalidateAll();
+
         if (legacyCache != null) {
             legacyCache.clear();
         }
@@ -137,12 +141,16 @@ final class EngineResources {
         if (jit != null) {
             jit.close();
         }
+
         templateCache.invalidateAll();
+
         if (legacyCache != null) {
             legacyCache.clear();
         }
+
         templateCompiler.clearColorCache();
         knownModifyingPrefixes.clear();
+
         if (slotMap != null) {
             slotMap.clear();
         }

@@ -57,13 +57,13 @@ final class IrFolder {
                         : ComponentFrameAssembler.buildRainbow(colorizer.rainbow().reversed(), colorizer.rainbow().dividedPhase(), comps);
                 return new IrStaticComp(built == null ? Component.empty() : built);
             }
+
             return new IrColorizerNode(colorizer.op(), colorizer.gradient(), colorizer.rainbow(),
                     colorizer.bedrockAware(), colorizer.closedExplicitly(), foldedChildren);
         }
 
         if (node instanceof IrInsertingContainer container) {
-            return new IrInsertingContainer(container.op(), container.rawComponent(),
-                    foldChildren(container.children(), Style.empty()));
+            return new IrInsertingContainer(container.op(), container.rawComponent(), foldChildren(container.children(), Style.empty()));
         }
 
         if (node instanceof IrPreProcessFrame pp) {
@@ -124,6 +124,7 @@ final class IrFolder {
 
     private static @NonNull List<IrNode> foldChildren(@NonNull List<IrNode> children, @NonNull Style frameStyle) {
         List<IrNode> folded = new ArrayList<>(children.size());
+
         for (IrNode child : children) {
             IrNode next = fold(child);
             if (next instanceof IrStaticComp sc) {
@@ -131,19 +132,21 @@ final class IrFolder {
                 if (normalized == null) {
                     continue;
                 }
+
                 if (!folded.isEmpty() && folded.getLast() instanceof IrStaticComp prev) {
                     if (ComponentFrameAssembler.canJoinText(prev.component(), normalized)) {
-                        Component joined = ComponentFrameAssembler.joinText(
-                                (TextComponent) prev.component(), (TextComponent) normalized);
+                        Component joined = ComponentFrameAssembler.joinText((TextComponent) prev.component(), (TextComponent) normalized);
                         folded.set(folded.size() - 1, new IrStaticComp(joined));
                         continue;
                     }
                 }
+
                 folded.add(normalized == sc.component() ? sc : new IrStaticComp(normalized));
             } else {
                 folded.add(next);
             }
         }
+
         return List.copyOf(folded);
     }
 
@@ -151,6 +154,7 @@ final class IrFolder {
         for (int i = 0; i < nodes.size(); i++) {
             if (!(nodes.get(i) instanceof IrStaticComp)) return false;
         }
+
         return true;
     }
 
@@ -159,6 +163,7 @@ final class IrFolder {
         for (int i = 0; i < comps.length; i++) {
             comps[i] = ((IrStaticComp) nodes.get(i)).component();
         }
+
         return comps;
     }
 

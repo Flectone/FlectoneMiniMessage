@@ -41,17 +41,17 @@ final class JitSlotEvaluator {
         return component == TRAP_SENTINEL;
     }
 
-    static @Nullable Component resolveMissingOrRaw(@NonNull RenderOptions options,
-                                                   @NonNull String name,
-                                                   @NonNull Component rawComp) {
+    static @Nullable Component resolveMissingOrRaw(@NonNull RenderOptions options, @NonNull String name, @NonNull Component rawComp) {
         Predicate<String> pred = options.missingTagPredicate();
         if (pred != null && pred.test(name)) {
             Tag replacement = options.missingTagReplacement();
             if (replacement instanceof Inserting ins && !ins.allowsChildren()) {
                 return ins.value();
             }
+
             return TRAP_SENTINEL;
         }
+
         return rawComp;
     }
 
@@ -59,6 +59,7 @@ final class JitSlotEvaluator {
         if (tag instanceof Inserting inserting && (selfClosing || !inserting.allowsChildren())) {
             return inserting.value();
         }
+
         return TRAP_SENTINEL;
     }
 
@@ -66,10 +67,12 @@ final class JitSlotEvaluator {
         if (tag instanceof PreProcess preProcess) {
             String value = preProcess.value();
             if (value.isEmpty()) return null;
+
             if (value.indexOf('<') < 0 && value.indexOf('\\') < 0) {
                 return Component.text(value);
             }
         }
+
         return TRAP_SENTINEL;
     }
 
@@ -81,16 +84,20 @@ final class JitSlotEvaluator {
         if (tag == null) {
             return resolveMissingOrRaw(options, name, rawComp);
         }
+
         if (tag instanceof Inserting inserting && (selfClosing || !inserting.allowsChildren())) {
             return inserting.value();
         }
+
         if (tag instanceof PreProcess preProcess) {
             String value = preProcess.value();
             if (value.isEmpty()) return null;
+
             if (value.indexOf('<') < 0 && value.indexOf('\\') < 0) {
                 return Component.text(value);
             }
         }
+
         return TRAP_SENTINEL;
     }
 
@@ -105,16 +112,21 @@ final class JitSlotEvaluator {
             if (fallback == TRAP_SENTINEL) return TRAP_SENTINEL;
             return ComponentFrameAssembler.prependAndBuild(fallback, rawChildren);
         }
+
         if (!(tag instanceof Inserting inserting)) {
             return TRAP_SENTINEL;
         }
+
         Component base = inserting.value();
+
         if (selfClosing || !inserting.allowsChildren()) {
             return ComponentFrameAssembler.prependAndBuild(base, rawChildren);
         }
+
         if (ComponentFrameAssembler.isEmptyLeafText(base)) {
             return ComponentFrameAssembler.buildFrameN(base.style(), rawChildren);
         }
+
         List<Component> children = ComponentFrameAssembler.collectNormalized(Style.empty(), rawChildren);
         return ComponentFrameAssembler.mergeWithBaseChildren(base, children);
     }
@@ -128,6 +140,7 @@ final class JitSlotEvaluator {
         if (!(tag instanceof PreProcess preProcess)) {
             return TRAP_SENTINEL;
         }
+
         String value = preProcess.value();
         if (value.isEmpty()) {
             return ComponentFrameAssembler.buildFrameN(Style.empty(), rawChildren);
@@ -164,6 +177,7 @@ final class JitSlotEvaluator {
             if (!isSingleStandardOwned(host, extraResolver, fastMask, open.name(), open.standardTag())) {
                 return TRAP_SENTINEL;
             }
+
             return ComponentFrameAssembler.buildFrameN(styleTag.style(), rawChildren);
         }
 
@@ -171,9 +185,11 @@ final class JitSlotEvaluator {
             if (options.preserveOpenColorTags()) {
                 return TRAP_SENTINEL;
             }
+
             if (isSingleStandardOwned(host, extraResolver, fastMask, open.name(), StandardTag.GRADIENT)) {
                 return ComponentFrameAssembler.buildGradient(gradient.normalizedColors(), gradient.normalizedPhase(), rawChildren);
             }
+
             Tag customGrad = JitTagResolver.resolveStaticArgs(host, extraResolver, open.name(), open.staticArgs());
             return applyCustomGradientOverride(customGrad, rawChildren);
         }
@@ -182,9 +198,11 @@ final class JitSlotEvaluator {
             if (options.preserveOpenColorTags()) {
                 return TRAP_SENTINEL;
             }
+
             if (!isSingleStandardOwned(host, extraResolver, fastMask, open.name(), StandardTag.RAINBOW)) {
                 return TRAP_SENTINEL;
             }
+
             return ComponentFrameAssembler.buildRainbow(rainbow.reversed(), rainbow.dividedPhase(), rawChildren);
         }
 
@@ -198,6 +216,7 @@ final class JitSlotEvaluator {
                                                                  String @NonNull [] forbiddenCloseNames,
                                                                  Component @NonNull [] rawChildren) {
         Style merged = Style.empty();
+
         for (int i = ops.size() - 1; i >= 0; i--) {
             if (!(ops.get(i) instanceof OpenTagOp open)
                     || open.selfClosing()
@@ -207,23 +226,26 @@ final class JitSlotEvaluator {
                     || !isSingleStandardOwned(host, extraResolver, fastMask, open.name(), open.standardTag())) {
                 return TRAP_SENTINEL;
             }
-            merged = merged.isEmpty()
-                    ? styleTag.style()
-                    : merged.merge(styleTag.style(), Style.Merge.Strategy.IF_ABSENT_ON_TARGET);
+
+            merged = merged.isEmpty() ? styleTag.style() : merged.merge(styleTag.style(), Style.Merge.Strategy.IF_ABSENT_ON_TARGET);
         }
+
         return ComponentFrameAssembler.buildFrameN(merged, rawChildren);
     }
 
     static @Nullable Component applyCustomGradientOverride(@Nullable Tag customGrad, Component @NonNull [] rawChildren) {
         if (customGrad instanceof Inserting ins) {
             Component val = ins.value();
+
             if (!ins.allowsChildren()) {
                 return ComponentFrameAssembler.prependAndBuild(val, rawChildren);
             }
+
             if (ComponentFrameAssembler.isEmptyLeafText(val)) {
                 return ComponentFrameAssembler.buildFrameN(val.style(), rawChildren);
             }
         }
+
         return TRAP_SENTINEL;
     }
 
@@ -231,6 +253,7 @@ final class JitSlotEvaluator {
         for (int i = 0; i < forbidden.length; i++) {
             if (name.equals(forbidden[i])) return true;
         }
+
         return false;
     }
 
@@ -239,8 +262,7 @@ final class JitSlotEvaluator {
                                                  int fastMask,
                                                  @NonNull String name,
                                                  @NonNull StandardTag tag) {
-        return (fastMask & StandardTagIndex.bit(tag)) != 0
-                || StandardTagIndex.isStandardOwner(host.defaultTags(), extraResolver, name, tag);
+        return (fastMask & StandardTagIndex.bit(tag)) != 0 || StandardTagIndex.isStandardOwner(host.defaultTags(), extraResolver, name, tag);
     }
 
 }

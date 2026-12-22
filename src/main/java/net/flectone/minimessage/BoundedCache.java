@@ -30,6 +30,7 @@ final class BoundedCache<K, V> {
         if (existing != null) {
             return existing;
         }
+
         clearIfFull();
         return map.computeIfAbsent(key, factory);
     }
@@ -56,6 +57,7 @@ final class BoundedCache<K, V> {
                 clearing.set(false);
             }
         }
+
         return false;
     }
 

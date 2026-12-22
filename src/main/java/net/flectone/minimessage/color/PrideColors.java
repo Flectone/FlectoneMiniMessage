@@ -57,6 +57,7 @@ public final class PrideColors {
 
     private static TextColor @NonNull [] colors(int @NonNull ... values) {
         TextColor[] colors = new TextColor[values.length];
+
         for (int i = 0; i < values.length; i++) {
             colors[i] = TextColor.color(values[i]);
         }

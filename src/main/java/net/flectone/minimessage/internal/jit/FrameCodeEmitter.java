@@ -29,11 +29,13 @@ final class FrameCodeEmitter {
         }
 
         List<String> childVars = new ArrayList<>(n);
+
         for (IrNode child : children) {
             childVars.add(emitNode.apply(child));
         }
 
         String compVar = ctx.nextVar("c");
+
         if (n == 1) {
             ctx.out().append("      final Component ").append(compVar)
                     .append(" = ComponentFrameAssembler.buildFrame1(").append(styleExprCode)
@@ -51,8 +53,10 @@ final class FrameCodeEmitter {
                 if (i > 0) ctx.out().append(", ");
                 ctx.out().append(childVars.get(i));
             }
+
             ctx.out().append("});\n");
         }
+
         return compVar;
     }
 
@@ -60,10 +64,13 @@ final class FrameCodeEmitter {
                                          @NonNull IrColorizerNode colorizer,
                                          @NonNull Function<IrNode, String> emitNode) {
         List<String> childVars = new ArrayList<>(colorizer.children().size());
+
         for (IrNode child : colorizer.children()) {
             childVars.add(emitNode.apply(child));
         }
+
         String compVar = ctx.nextVar("c");
+
         if (colorizer.gradient() != null && colorizer.bedrockAware()) {
             ctx.markUsesResolver();
             String kOp = ctx.constRef(GeneratedTypes.TYPE_OPEN_TAG_OP, colorizer.op());
@@ -77,6 +84,7 @@ final class FrameCodeEmitter {
             ctx.emitTrapIfSentinel(compVar, "STANDARD_TAG_SHADOWED");
             return compVar;
         }
+
         if (colorizer.gradient() != null) {
             String kColors = ctx.constRef("TextColor[]", colorizer.gradient().normalizedColors());
             ctx.out().append("      final Component ").append(compVar)
@@ -88,6 +96,7 @@ final class FrameCodeEmitter {
                     .append(colorizer.rainbow().reversed())
                     .append(", ").append(colorizer.rainbow().dividedPhase()).append("d");
         }
+
         ctx.emitChildVarArgs(childVars);
         ctx.out().append(");\n");
         return compVar;

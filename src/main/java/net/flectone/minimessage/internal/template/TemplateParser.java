@@ -23,14 +23,17 @@ public final class TemplateParser {
         if (source.isEmpty()) {
             return TemplateAst.EMPTY;
         }
+
         return TemplateLexer.lex(source, 0, maxHoverCompileDepth, new int[1], colorLookup);
     }
 
     public static @Nullable TextColor parseColorValue(@NonNull String value) {
         if (value.isEmpty()) return null;
+
         if (value.startsWith("#")) {
             return TextColor.fromHexString(value);
         }
+
         TextColor color = NamedTextColor.NAMES.value(value);
         if (color == null && value.equals("dark_grey")) return NamedTextColor.DARK_GRAY;
         if (color == null && value.equals("grey")) return NamedTextColor.GRAY;

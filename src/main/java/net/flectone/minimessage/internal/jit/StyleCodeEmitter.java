@@ -17,9 +17,7 @@ final class StyleCodeEmitter {
     private StyleCodeEmitter() {
     }
 
-    static @NonNull String emit(@NonNull EmitContext ctx,
-                                @NonNull StyleExpr styleExpr,
-                                @NonNull Function<IrNode, String> emitNode) {
+    static @NonNull String emit(@NonNull EmitContext ctx, @NonNull StyleExpr styleExpr, @NonNull Function<IrNode, String> emitNode) {
         if (styleExpr instanceof ConstStyle cs) {
             return ctx.constRef("Style", cs.style());
         }
@@ -49,6 +47,7 @@ final class StyleCodeEmitter {
                 ctx.emitTrap("CLICK_ARG_PREPROCESS");
                 ctx.out().append("      }\n");
             }
+
             if ("run_command".equals(clickSpec.action())) {
                 String kCmd = ctx.constRef("String", clickSpec.command());
                 String kStd = ctx.constRef("Style", clickSpec.standardStyle());
@@ -64,6 +63,7 @@ final class StyleCodeEmitter {
                 ctx.out().append("      }\n");
                 return styleVar;
             }
+
             return ctx.constRef("Style", clickSpec.standardStyle());
         }
 

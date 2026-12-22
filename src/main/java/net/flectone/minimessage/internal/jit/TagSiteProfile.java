@@ -48,6 +48,7 @@ public final class TagSiteProfile {
         if (k == SiteKind.INSERTING_LEAF || k == SiteKind.FLEX_LEAF || k == SiteKind.FLEX_CONTAINER || k == SiteKind.POLY) {
             return;
         }
+
         state.updateAndGet(SiteStateLattice::joinInsertingLeaf);
     }
 
@@ -56,12 +57,11 @@ public final class TagSiteProfile {
         if (k == SiteKind.INSERTING_CONTAINER || k == SiteKind.FLEX_CONTAINER || k == SiteKind.POLY) {
             return;
         }
+
         state.updateAndGet(SiteStateLattice::joinInsertingContainer);
     }
 
-    public void observePreProcess(@NonNull String value,
-                                  @Nullable Component innerPlain,
-                                  @NonNull List<TemplateOp> innerOps) {
+    public void observePreProcess(@NonNull String value, @Nullable Component innerPlain, @NonNull List<TemplateOp> innerOps) {
         if (state.get().kind() == SiteKind.POLY) return;
         state.updateAndGet(cur -> PreProcessClassifier.classifyAndJoin(cur, value, innerPlain, innerOps));
     }
@@ -71,6 +71,7 @@ public final class TagSiteProfile {
         if (k == SiteKind.UNRESOLVED || k == SiteKind.FLEX_LEAF || k == SiteKind.FLEX_CONTAINER || k == SiteKind.POLY) {
             return;
         }
+
         state.updateAndGet(SiteStateLattice::joinUnresolved);
     }
 

@@ -27,6 +27,7 @@ public final class ColorTransform {
      */
     public static int sizeOf(@NonNull List<Component> components) {
         int size = 0;
+
         for (Component component : components) {
             size += sizeOf(component);
         }
@@ -163,6 +164,7 @@ public final class ColorTransform {
         }
 
         if (parts.isEmpty()) return Component.empty().style(style);
+
         if (parts.size() == 1) {
             Component single = parts.getFirst();
             return style.isEmpty() ? single : single.style(single.style().merge(style, Style.Merge.Strategy.IF_ABSENT_ON_TARGET));
@@ -205,6 +207,7 @@ public final class ColorTransform {
         if (children.isEmpty()) return component;
 
         List<Component> updated = new ArrayList<>(children.size());
+
         for (Component child : children) {
             updated.add(apply(child, colorizer));
         }
@@ -220,6 +223,7 @@ public final class ColorTransform {
         if (children.isEmpty()) return colored;
 
         List<Component> updated = new ArrayList<>(children.size());
+
         for (Component child : children) {
             updated.add(apply(child, colorizer));
         }

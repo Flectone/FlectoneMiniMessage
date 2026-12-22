@@ -47,9 +47,7 @@ final class StandardTagLowerer {
                                            @NonNull Function<String, TemplateAst> astCompiler) {
         if (snap != null && snap.kind() != SiteKind.NONE && snap.kind() != SiteKind.STANDARD) {
             if (!(open.standardTag() == StandardTag.GRADIENT && site.standardTagWasShadowed())) {
-                return snap.kind() == SiteKind.POLY
-                        ? JitRejectReason.POLY_SITE
-                        : JitRejectReason.UNSUPPORTED_STANDARD_TAG;
+                return snap.kind() == SiteKind.POLY ? JitRejectReason.POLY_SITE : JitRejectReason.UNSUPPORTED_STANDARD_TAG;
             }
         }
 
@@ -58,24 +56,30 @@ final class StandardTagLowerer {
             stack.getLast().appendText(open.raw());
             return null;
         }
+
         if (compiled instanceof StyleTag styleTag) {
             if (!open.selfClosing()) {
                 stack.getLast().flushText();
                 stack.add(new StyleFrame(open.name(), open.arguments(), new ConstStyle(styleTag.style())));
             }
+
             return null;
         }
+
         if (compiled instanceof ResetTag) {
             while (stack.size() > 1) {
                 LoweringFrame top = stack.removeLast();
                 stack.getLast().addChild(top.finish(true));
             }
+
             return null;
         }
+
         if (compiled instanceof NewlineTag) {
             stack.getLast().addChild(new IrStaticComp(Component.newline()));
             return null;
         }
+
         if (compiled instanceof GradientTag gradient) {
             if (!open.selfClosing()) {
                 boolean bedrockAware = (site != null && site.standardTagWasShadowed())
@@ -83,21 +87,27 @@ final class StandardTagLowerer {
                 stack.getLast().flushText();
                 stack.add(new ColorizerFrame(open, gradient, null, bedrockAware));
             }
+
             return null;
         }
+
         if (compiled instanceof RainbowTag rainbow) {
             if (!open.selfClosing()) {
                 stack.getLast().flushText();
                 stack.add(new ColorizerFrame(open, null, rainbow, false));
             }
+
             return null;
         }
+
         if (compiled instanceof ClickTag click) {
             return lowerClick(open, click, site, stack, profile, speculative);
         }
+
         if (compiled instanceof HoverTag hover) {
             return lowerHover(open, hover, stack, profile, speculative, astCompiler);
         }
+
         return JitRejectReason.UNSUPPORTED_STANDARD_TAG;
     }
 
@@ -111,26 +121,28 @@ final class StandardTagLowerer {
         boolean isRunCmd = "run_command".equals(click.action());
         Function<String, ClickEvent<?>> cachedHandler = isRunCmd ? profile.monomorphicRunClickHandler() : null;
         StyleExpr clickExpr;
+
         if (!click.dynamicValue()) {
             if (click.standardStyle() == null) {
                 stack.getLast().appendText(open.raw());
                 return null;
             }
+
             if (isRunCmd) {
                 String cmd = open.arguments().get(1);
                 Style customStyle = null;
+
                 if (cachedHandler != null) {
                     ClickEvent<?> ev = cachedHandler.apply(cmd);
                     if (ev != null) customStyle = Style.style(ev);
                 }
+
                 clickExpr = new StaticRunCommandClickStyle(cmd, click.standardStyle(), cachedHandler, customStyle);
             } else {
                 clickExpr = new ConstStyle(click.standardStyle());
             }
         } else {
-            String[] embedded = open.unquotedDynamicArgMask() == 0
-                    ? TemplateSyntaxSupport.extractSimpleTagNames(open.arguments())
-                    : null;
+            String[] embedded = open.unquotedDynamicArgMask() == 0 ? TemplateSyntaxSupport.extractSimpleTagNames(open.arguments()) : null;
             boolean canSpeculate = speculative
                     && open.unquotedDynamicArgMask() == 0
                     && !profile.isPoisoned(PoisonFlags.STATIC_CLICK_ARG)
@@ -142,15 +154,18 @@ final class StandardTagLowerer {
                 ClickEvent<?> ev = TemplateSyntaxSupport.buildClickEvent(click.action(), val, nbt, null);
                 if (ev == null) return JitRejectReason.UNSUPPORTED_STANDARD_TAG;
                 Style customStyle = null;
+
                 if (isRunCmd && cachedHandler != null) {
                     ClickEvent<?> cev = cachedHandler.apply(val);
                     if (cev != null) customStyle = Style.style(cev);
                 }
+
                 clickExpr = new SpeculativeClickStyle(click.action(), val, Style.style(ev), cachedHandler, customStyle, embedded);
             } else {
                 clickExpr = new DynamicClickStyle(open, click.action());
             }
         }
+
         stack.getLast().flushText();
         stack.add(new StyleFrame(open.name(), open.arguments(), clickExpr));
         return null;
@@ -164,6 +179,7 @@ final class StandardTagLowerer {
                                                         @NonNull Function<String, TemplateAst> astCompiler) {
         if (open.selfClosing()) return null;
         StyleExpr hoverExpr;
+
         if (hover.staticStyle() != null) {
             hoverExpr = new ConstStyle(hover.staticStyle());
         } else {
@@ -171,8 +187,10 @@ final class StandardTagLowerer {
             if (inner instanceof LoweringResult.Rejected(JitRejectReason reason)) {
                 return reason;
             }
+
             hoverExpr = new HoverStyle(((LoweringResult.Lowered) inner).root());
         }
+
         stack.getLast().flushText();
         stack.add(new StyleFrame(open.name(), open.arguments(), hoverExpr));
         return null;

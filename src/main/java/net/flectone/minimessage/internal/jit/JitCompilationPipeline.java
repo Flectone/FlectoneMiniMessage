@@ -50,6 +50,7 @@ final class JitCompilationPipeline {
             lowered = IrLowerer.lower(ast, snap, false, astCompiler);
             effectiveSpeculative = false;
         }
+
         if (lowered instanceof LoweringResult.Rejected(JitRejectReason reason)) {
             return new DynamicPlan.Rejected(reason);
         }
@@ -57,11 +58,9 @@ final class JitCompilationPipeline {
         IrNode folded = IrFolder.fold(((LoweringResult.Lowered) lowered).root());
         GuardPlan guardPlan = GuardAnalyzer.analyze(folded, snap);
         JitTier targetTier = effectiveSpeculative ? JitTier.TIER2_SPECULATIVE : JitTier.TIER1_CONSERVATIVE;
-        String className = (targetTier == JitTier.TIER2_SPECULATIVE ? "JitTier2$" : "JitTier1$")
-                + classSequence.getAsLong();
+        String className = (targetTier == JitTier.TIER2_SPECULATIVE ? "JitTier2$" : "JitTier1$") + classSequence.getAsLong();
 
-        GeneratedSource generated = DynamicRunnerEmitter.emit(
-                className, folded, guardPlan, targetTier, template, profile);
+        GeneratedSource generated = DynamicRunnerEmitter.emit(className, folded, guardPlan, targetTier, template, profile);
         return new DynamicPlan.SourceReady(generated, targetTier);
     }
 

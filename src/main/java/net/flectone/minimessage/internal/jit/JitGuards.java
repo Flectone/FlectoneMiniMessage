@@ -31,6 +31,7 @@ final class JitGuards {
             if (data == null) {
                 throw new IllegalStateException("Missing classData for hidden JIT class");
             }
+
             return data;
         } catch (IllegalAccessException e) {
             throw new IllegalStateException("Failed to load classData for hidden JIT class", e);
@@ -58,10 +59,12 @@ final class JitGuards {
         for (int i = 0; i < requiredNames.length; i++) {
             StandardTag expected = requiredTags[i];
             if ((fastMask & StandardTagIndex.bit(expected)) != 0) continue;
+
             if (!StandardTagIndex.isStandardOwner(base, extraResolver, requiredNames[i], expected)) {
                 return false;
             }
         }
+
         return true;
     }
 
@@ -71,27 +74,26 @@ final class JitGuards {
                 return false;
             }
         }
+
         return true;
     }
 
-    static boolean noPreProcessInArg(@NonNull JitHost host,
-                                     @NonNull TagResolver extraResolver,
-                                     String @NonNull [] tagNames) {
+    static boolean noPreProcessInArg(@NonNull JitHost host, @NonNull TagResolver extraResolver, String @NonNull [] tagNames) {
         for (int i = 0; i < tagNames.length; i++) {
             Tag tag = JitTagResolver.resolveZeroArg(host, extraResolver, tagNames[i]);
             if (tag instanceof PreProcess) {
                 return false;
             }
         }
+
         return true;
     }
 
-    static boolean hasTag(@NonNull JitHost host,
-                          @NonNull TagResolver extraResolver,
-                          @NonNull String name) {
+    static boolean hasTag(@NonNull JitHost host, @NonNull TagResolver extraResolver, @NonNull String name) {
         if (extraResolver != TagResolver.empty() && extraResolver.has(name)) {
             return true;
         }
+
         TagResolver defaults = host.defaultTags();
         return defaults != TagResolver.empty() && defaults.has(name);
     }
@@ -112,6 +114,7 @@ final class JitGuards {
         TagResolver prevBase = AdventureContextBridge.base(slot);
         TagResolver prevExtra = AdventureContextBridge.extra(slot);
         AdventureContextBridge.set(slot, host.defaultTags(), extraResolver);
+
         try {
             Tag tag = triggerOp.arguments().isEmpty()
                     ? JitTagResolver.resolveZeroArg(host, extraResolver, triggerOp.name())

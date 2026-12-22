@@ -63,9 +63,11 @@ public final class StandardTagIndex {
 
     private static int toMask(@NonNull Set<StandardTag> tags) {
         int mask = 0;
+
         for (StandardTag tag : tags) {
             mask |= bit(tag);
         }
+
         return mask;
     }
 
@@ -171,9 +173,11 @@ public final class StandardTagIndex {
 
         if (resolver instanceof LazyTagResolver lazy) {
             long cur = state;
+
             for (int i = lazy.size() - 1; i >= 0; i--) {
                 cur = scanMask(lazy.get(i), cur);
             }
+
             return cur;
         }
 
@@ -193,6 +197,7 @@ public final class StandardTagIndex {
                     if (tag != null) blocked |= bit(tag);
                 }
             }
+
             return (fast & 0xFFFFFFFFL) | ((long) blocked << 32);
         }
 
@@ -236,6 +241,7 @@ public final class StandardTagIndex {
             Owner extraOwner = checkOwner(extra, name, expected);
             if (extraOwner != Owner.NONE) return extraOwner == Owner.STANDARD;
         }
+
         return checkOwner(base, name, expected) == Owner.STANDARD;
     }
 
@@ -277,9 +283,7 @@ public final class StandardTagIndex {
         };
     }
 
-    private static void scan(@NonNull TagResolver resolver,
-                             @NonNull EnumSet<StandardTag> fast,
-                             @NonNull EnumSet<StandardTag> blocked) {
+    private static void scan(@NonNull TagResolver resolver, @NonNull EnumSet<StandardTag> fast, @NonNull EnumSet<StandardTag> blocked) {
         if (resolver == TagResolver.empty()) return;
 
         if (resolver instanceof StandardTagBundle bundle) {

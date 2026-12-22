@@ -32,12 +32,13 @@ final class JitColorizerRuntime {
         if (options.preserveOpenColorTags()) {
             return JitSlotEvaluator.trapSentinel();
         }
+
         TagResolver base = host.defaultTags();
         int fastMask = StandardTagIndex.fastStandardTagsMask(base, extraResolver);
-        if ((fastMask & GRADIENT_BIT) != 0
-                || StandardTagIndex.isStandardOwner(base, extraResolver, op.name(), StandardTag.GRADIENT)) {
+        if ((fastMask & GRADIENT_BIT) != 0 || StandardTagIndex.isStandardOwner(base, extraResolver, op.name(), StandardTag.GRADIENT)) {
             return ComponentFrameAssembler.buildGradient(colors, phase, rawChildren);
         }
+
         Tag custom = JitTagResolver.resolveStaticArgs(host, extraResolver, op.name(), op.staticArgs());
         return JitSlotEvaluator.applyCustomGradientOverride(custom, rawChildren);
     }

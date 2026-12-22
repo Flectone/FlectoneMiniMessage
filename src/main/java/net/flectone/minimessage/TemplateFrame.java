@@ -26,21 +26,15 @@ final class TemplateFrame {
     private final @Nullable Colorizer colorizer;
     private final List<Component> children = new ArrayList<>();
 
-    static @NonNull TemplateFrame styleFrame(@Nullable String name,
-                                             @NonNull List<String> arguments,
-                                             @NonNull Style style) {
+    static @NonNull TemplateFrame styleFrame(@Nullable String name, @NonNull List<String> arguments, @NonNull Style style) {
         return new TemplateFrame(name, arguments, style, null, null);
     }
 
-    static @NonNull TemplateFrame componentFrame(@Nullable String name,
-                                                 @NonNull List<String> arguments,
-                                                 @NonNull Component base) {
+    static @NonNull TemplateFrame componentFrame(@Nullable String name, @NonNull List<String> arguments, @NonNull Component base) {
         return new TemplateFrame(name, arguments, null, base, null);
     }
 
-    static @NonNull TemplateFrame colorizerFrame(@Nullable String name,
-                                                 @NonNull List<String> arguments,
-                                                 @NonNull Colorizer colorizer) {
+    static @NonNull TemplateFrame colorizerFrame(@Nullable String name, @NonNull List<String> arguments, @NonNull Colorizer colorizer) {
         return new TemplateFrame(name, arguments, null, null, colorizer);
     }
 
@@ -68,9 +62,11 @@ final class TemplateFrame {
         if (colorizer != null) {
             return ComponentFrameAssembler.buildColorizedNormalized(colorizer, children);
         }
+
         if (base != null) {
             return ComponentFrameAssembler.mergeWithBaseChildren(base, children);
         }
+
         return ComponentFrameAssembler.buildFromNormalized(style == null ? Style.empty() : style, children);
     }
 
@@ -81,9 +77,11 @@ final class TemplateFrame {
 
     boolean needsPreserving() {
         if (children.isEmpty()) return true;
+
         for (Component child : children) {
             if (ComponentFrameAssembler.hasText(child)) return true;
         }
+
         return false;
     }
 

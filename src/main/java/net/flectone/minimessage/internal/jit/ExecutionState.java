@@ -57,11 +57,7 @@ sealed abstract class ExecutionState permits
         private final boolean compileInFlight;
         private final @Nullable JitRunner conservativeBackup;
 
-        Profiling(int epoch,
-                  int poisonMask,
-                  int recompileCount,
-                  boolean compileInFlight,
-                  @Nullable JitRunner conservativeBackup) {
+        Profiling(int epoch, int poisonMask, int recompileCount, boolean compileInFlight, @Nullable JitRunner conservativeBackup) {
             super(epoch, poisonMask, recompileCount, 0L, null);
             this.compileInFlight = compileInFlight;
             this.conservativeBackup = conservativeBackup;
@@ -99,11 +95,7 @@ sealed abstract class ExecutionState permits
 
     static final class Tier1 extends ExecutionState {
 
-        Tier1(int epoch,
-              int poisonMask,
-              int recompileCount,
-              long fastBaseline,
-              @NonNull JitRunner runner) {
+        Tier1(int epoch, int poisonMask, int recompileCount, long fastBaseline, @NonNull JitRunner runner) {
             super(epoch, poisonMask, recompileCount, fastBaseline, runner);
         }
 

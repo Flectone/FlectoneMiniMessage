@@ -22,6 +22,7 @@ final class HistogramBuckets {
         this.labels = labels;
         this.bucketizer = bucketizer;
         this.buckets = new LongAdder[labels.length];
+
         for (int i = 0; i < labels.length; i++) {
             this.buckets[i] = new LongAdder();
         }
@@ -33,17 +34,21 @@ final class HistogramBuckets {
 
     @NonNull Map<String, Long> read(boolean drain) {
         Map<String, Long> map = new LinkedHashMap<>(labels.length + 2);
+
         for (int i = 0; i < labels.length; i++) {
             map.put(labels[i], drain ? buckets[i].sumThenReset() : buckets[i].sum());
         }
+
         return Collections.unmodifiableMap(map);
     }
 
     static @NonNull Map<String, Long> emptyMap(String @NonNull [] labels) {
         Map<String, Long> map = new LinkedHashMap<>(labels.length + 2);
+
         for (String label : labels) {
             map.put(label, 0L);
         }
+
         return Collections.unmodifiableMap(map);
     }
 

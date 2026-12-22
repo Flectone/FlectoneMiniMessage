@@ -27,34 +27,37 @@ final class PreProcessClassifier {
         if (value.isEmpty()) {
             return SiteStateLattice.joinPreProcessVarFrame(current);
         }
+
         if (innerPlain != null) {
-            return (value.indexOf('<') < 0 && value.indexOf('\\') < 0)
-                    ? SiteStateLattice.joinPreProcessPlain(current)
-                    : SiteState.POLY;
+            return (value.indexOf('<') < 0 && value.indexOf('\\') < 0) ? SiteStateLattice.joinPreProcessPlain(current) : SiteState.POLY;
         }
-        if (innerOps.size() == 1
-                && innerOps.getFirst() instanceof OpenTagOp exp
-                && !exp.selfClosing()
-                && exp.standardTag() != null) {
+
+        if (innerOps.size() == 1 && innerOps.getFirst() instanceof OpenTagOp exp && !exp.selfClosing() && exp.standardTag() != null) {
             if (exp.compiled() instanceof StyleTag styleTag) {
                 return SiteStateLattice.joinPreProcessStyle(current, value, styleTag.style());
             }
+
             if (exp.compiled() instanceof GradientTag gradientTag) {
                 return SiteStateLattice.joinPreProcessGradient(current, value, gradientTag);
             }
+
             if (exp.compiled() instanceof RainbowTag) {
                 return SiteStateLattice.joinPreProcessVarFrame(current);
             }
+
             return SiteState.POLY;
         }
+
         if (isAllOpeningStyleTags(innerOps)) {
             return SiteStateLattice.joinPreProcessVarFrame(current);
         }
+
         return SiteState.POLY;
     }
 
     private static boolean isAllOpeningStyleTags(@NonNull List<TemplateOp> ops) {
         if (ops.isEmpty()) return false;
+
         for (int i = 0; i < ops.size(); i++) {
             if (!(ops.get(i) instanceof OpenTagOp open)
                     || open.selfClosing()
@@ -63,6 +66,7 @@ final class PreProcessClassifier {
                 return false;
             }
         }
+
         return true;
     }
 

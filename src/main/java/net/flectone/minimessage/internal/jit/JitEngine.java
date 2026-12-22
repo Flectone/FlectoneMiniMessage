@@ -26,8 +26,7 @@ public final class JitEngine {
     private final @Nullable JitMetricsCollector metrics;
     private final JitCompilationService compilationService;
 
-    public JitEngine(@NonNull ZeroMiniMessageProperties properties,
-                     @Nullable JitMetricsCollector metrics) {
+    public JitEngine(@NonNull ZeroMiniMessageProperties properties, @Nullable JitMetricsCollector metrics) {
         this.properties = properties;
         this.metrics = metrics;
         this.compilationService = new JitCompilationService(properties, metrics);
@@ -56,6 +55,7 @@ public final class JitEngine {
         if (profile == null) {
             return null;
         }
+
         JitRunner runner = profile.runner();
         return runner != null ? runner.render(host, resolver, options) : null;
     }
@@ -73,13 +73,13 @@ public final class JitEngine {
         if (profile.tier() != JitTier.INTERPRETER) {
             return false;
         }
+
         profile.recordOptions(options);
         int inv = profile.incrementInvocations();
         if (inv >= properties.jitCompileThreshold() && !profile.isCompileInFlight()) {
-            compilationService.enqueueCompile(
-                    host, template, ast, profile,
-                    profile.shouldSpeculate(properties.jitSpeculative()));
+            compilationService.enqueueCompile(host, template, ast, profile, profile.shouldSpeculate(properties.jitSpeculative()));
         }
+
         return true;
     }
 
@@ -91,16 +91,21 @@ public final class JitEngine {
         if (profile == null) {
             return;
         }
+
         TrapOutcome outcome = profile.recordTrap(reason, properties.jitMaxRecompiles());
+
         if (metrics != null) {
             metrics.recordTrap(reason, outcome.poisonedNow());
+
             if (outcome.deoptTier2ToTier1()) {
                 metrics.recordDeoptTier2ToTier1();
             }
+
             if (outcome.deoptToPermanent()) {
                 metrics.recordDeoptToPermanent(ast, profile, outcome.tier1Bailout());
             }
         }
+
         if (outcome.needsConservativeRecompile()) {
             compilationService.enqueueCompile(host, template, ast, profile, false);
         }
@@ -113,25 +118,22 @@ public final class JitEngine {
                                            @NonNull RenderOptions options,
                                            @Nullable OpenTagOp triggerOp,
                                            @NonNull FallbackTriggerKind triggerKind) {
-        if (!properties.jitFallbackDirect()
-                || profile == null
-                || options.runCommandClickHandler() != null
-                || options.preserveOpenColorTags()) {
+        if (!properties.jitFallbackDirect() || profile == null || options.runCommandClickHandler() != null || options.preserveOpenColorTags()) {
             return;
         }
+
         boolean emptyExtraDirect = extraResolver == TagResolver.empty() && !RenderOptionSupport.hasRenderHooks(options);
-        boolean triggerDirect = triggerOp != null
-                && !triggerOp.hasDynamicArgs()
-                && triggerKind != FallbackTriggerKind.NONE;
+        boolean triggerDirect = triggerOp != null && !triggerOp.hasDynamicArgs() && triggerKind != FallbackTriggerKind.NONE;
         if (!emptyExtraDirect && !triggerDirect) {
             return;
         }
+
         if (profile.isPoisoned(PoisonFlags.FALLBACK_DIRECT) || profile.runner() != null) {
             return;
         }
+
         if (profile.incrementFallbackHits() >= properties.jitFallbackDirectThreshold()) {
-            JitRunner fallbackRunner = new FallbackDirectRunner(
-                    template, defaultFastMask, emptyExtraDirect, triggerOp, triggerKind);
+            JitRunner fallbackRunner = new FallbackDirectRunner(template, defaultFastMask, emptyExtraDirect, triggerOp, triggerKind);
             if (profile.installFallbackDirect(fallbackRunner) && metrics != null) {
                 metrics.recordFallbackDirectPromoted();
             }

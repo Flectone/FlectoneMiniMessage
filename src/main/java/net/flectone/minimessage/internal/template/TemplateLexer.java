@@ -94,10 +94,12 @@ final class TemplateLexer {
                     escaped = true;
                     continue;
                 }
+
                 if (state == LexState.QUOTED && (next == currentQuote || next == '\\')) {
                     escaped = true;
                     continue;
                 }
+
                 if (state == LexState.TAG && next == '<') {
                     escaped = true;
                     state = LexState.NORMAL;
@@ -125,9 +127,7 @@ final class TemplateLexer {
                         hasUnmatchedQuoteInTag = false;
                     }
                 } else if (ch == '<') {
-                    int outerEnd = !hasUnmatchedQuoteInTag
-                            ? TagArgumentParser.tryScanOuterTagWithNested(source, marker, i, length)
-                            : -1;
+                    int outerEnd = !hasUnmatchedQuoteInTag ? TagArgumentParser.tryScanOuterTagWithNested(source, marker, i, length) : -1;
                     if (outerEnd > i) {
                         currentTokenEnd = emitScannedTag(
                                 source, currentTokenEnd, marker, outerEnd, false, hasBackslash,
@@ -208,8 +208,10 @@ final class TemplateLexer {
                 ops.add(new LiteralOp(literal.toString()));
                 literal.setLength(0);
             }
+
             ops.add(op);
         }
+
         return newTokenEnd;
     }
 
@@ -245,6 +247,7 @@ final class TemplateLexer {
 
         int siteIndex = nextSiteIndex[0]++;
         boolean hasDynamicArgs = false;
+
         for (String arg : arguments) {
             if (arg.indexOf('<') >= 0) {
                 hasDynamicArgs = true;

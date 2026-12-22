@@ -89,12 +89,14 @@ public final class ComponentConverter {
 
         if (!oldChildren.isEmpty()) {
             List<Component> mapped = null;
+
             for (int i = 0; i < oldChildren.size(); i++) {
                 Component oldChild = oldChildren.get(i);
                 Component newChild = convert(oldChild);
                 if (newChild != oldChild) {
                     if (mapped == null) {
                         mapped = new ArrayList<>(oldChildren.size());
+
                         for (int j = 0; j < i; j++) {
                             mapped.add(oldChildren.get(j));
                         }
@@ -120,6 +122,7 @@ public final class ComponentConverter {
             }
 
             Component parsed = textParser.apply(content);
+
             if (newChildren.isEmpty()) {
                 if (textComponent.style().isEmpty()) return parsed;
                 return parsed.style(parsed.style().merge(textComponent.style(), net.kyori.adventure.text.format.Style.Merge.Strategy.IF_ABSENT_ON_TARGET));
@@ -138,9 +141,11 @@ public final class ComponentConverter {
 
             if (!oldArgs.isEmpty()) {
                 List<TranslationArgument> mapped = null;
+
                 for (int i = 0; i < oldArgs.size(); i++) {
                     TranslationArgument oldArg = oldArgs.get(i);
                     TranslationArgument nextArg = oldArg;
+
                     if (oldArg.value() instanceof Component argComp) {
                         Component converted = convert(argComp);
                         if (converted != argComp) {
@@ -151,6 +156,7 @@ public final class ComponentConverter {
 
                     if (argsChanged && mapped == null) {
                         mapped = new ArrayList<>(oldArgs.size());
+
                         for (int j = 0; j < i; j++) {
                             mapped.add(oldArgs.get(j));
                         }

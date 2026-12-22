@@ -23,12 +23,11 @@ final class TrapPolicy {
         return new TrapWindow(nextTotal, nextBurst, nowFast);
     }
 
-    static boolean shouldPoison(@NonNull TrapReason reason,
-                                @NonNull TrapWindow window,
-                                long totalFastSinceInstall) {
+    static boolean shouldPoison(@NonNull TrapReason reason, @NonNull TrapWindow window, long totalFastSinceInstall) {
         if (!reason.ratioGated()) {
             return window.total() >= reason.poisonThreshold();
         }
+
         boolean isBurst = window.burst() >= reason.poisonThreshold();
         boolean isHighRate = window.total() >= reason.poisonThreshold()
                 && (long) window.total() * SPECULATIVE_POISON_RATIO >= totalFastSinceInstall;
@@ -36,8 +35,7 @@ final class TrapPolicy {
     }
 
     static boolean shouldBailoutTier1(@NonNull TrapWindow window, long totalFastSinceInstall) {
-        return window.total() >= TIER1_BAILOUT_MIN_TRAPS
-                && (long) window.total() * TIER1_BAILOUT_RATIO >= totalFastSinceInstall;
+        return window.total() >= TIER1_BAILOUT_MIN_TRAPS && (long) window.total() * TIER1_BAILOUT_RATIO >= totalFastSinceInstall;
     }
 
 }

@@ -22,6 +22,7 @@ final class HiddenClassTracker {
 
     void drainRetired() {
         Reference<? extends JitRunner> ref;
+
         while ((ref = retiredRunners.poll()) != null) {
             liveRefs.remove(ref);
         }

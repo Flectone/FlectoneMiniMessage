@@ -26,6 +26,7 @@ final class GuardAnalyzer {
         Map<String, StandardTag> reqStd = new LinkedHashMap<>();
         String[] profReqNames = meta.requiredStandardNames();
         StandardTag[] profReqTags = meta.requiredStandardTags();
+
         for (int i = 0; i < profReqNames.length; i++) {
             reqStd.put(profReqNames[i], profReqTags[i]);
         }
@@ -42,6 +43,7 @@ final class GuardAnalyzer {
         String[] reqNames = new String[reqStd.size()];
         StandardTag[] reqTags = new StandardTag[reqStd.size()];
         int idx = 0;
+
         for (Map.Entry<String, StandardTag> e : reqStd.entrySet()) {
             requiredMask |= StandardTagIndex.bit(e.getValue());
             reqNames[idx] = e.getKey();
@@ -52,43 +54,52 @@ final class GuardAnalyzer {
         return new GuardPlan(requiredMask, reqNames, reqTags, scan.hasUnclosedColorizer());
     }
 
-    private static void walk(@NonNull IrNode node,
-                             @NonNull Map<String, StandardTag> reqStd,
-                             @NonNull ScanState scan) {
+    private static void walk(@NonNull IrNode node, @NonNull Map<String, StandardTag> reqStd, @NonNull ScanState scan) {
         if (node instanceof IrColorizerNode colorizer) {
             if (colorizer.bedrockAware()) {
                 scan.markBedrockGradient();
             }
+
             if (!colorizer.closedExplicitly()) {
                 scan.markUnclosedColorizer();
             }
+
             for (IrNode child : colorizer.children()) {
                 walk(child, reqStd, scan);
             }
+
             return;
         }
+
         if (node instanceof IrPreProcessFrame pp) {
             if (pp.speculativeConst() && pp.expandedName() != null && pp.expandedStdTag() != null) {
                 reqStd.putIfAbsent(pp.expandedName(), pp.expandedStdTag());
             }
+
             if (!pp.closedExplicitly() && (pp.expectedGrad() != null || !pp.speculativeConst())) {
                 scan.markUnclosedColorizer();
             }
+
             for (IrNode child : pp.children()) {
                 walk(child, reqStd, scan);
             }
+
             return;
         }
+
         if (node instanceof IrInsertingContainer container) {
             for (IrNode child : container.children()) {
                 walk(child, reqStd, scan);
             }
+
             return;
         }
+
         if (node instanceof IrFrameNode frame) {
             if (frame.styleExpr() instanceof HoverStyle hover) {
                 walk(hover.hoverBody(), reqStd, scan);
             }
+
             for (IrNode child : frame.children()) {
                 walk(child, reqStd, scan);
             }

@@ -35,12 +35,8 @@ final class DynamicRunnerEmitter {
         int kTmpl = pool.add("CompiledTemplate", template);
         int kProf = pool.add("TemplateProfile", profile);
 
-        int kStdNames = guardPlan.requiredStandardMask() != 0
-                ? pool.add("String[]", guardPlan.requiredStandardNames())
-                : -1;
-        int kStdTags = guardPlan.requiredStandardMask() != 0
-                ? pool.add("StandardTag[]", guardPlan.requiredStandardTags())
-                : -1;
+        int kStdNames = guardPlan.requiredStandardMask() != 0 ? pool.add("String[]", guardPlan.requiredStandardNames()) : -1;
+        int kStdTags = guardPlan.requiredStandardMask() != 0 ? pool.add("StandardTag[]", guardPlan.requiredStandardTags()) : -1;
 
         StringBuilder body = new StringBuilder(1024);
         EmitContext ctx = new EmitContext(pool, body, kTmpl);
@@ -56,9 +52,7 @@ final class DynamicRunnerEmitter {
         return new GeneratedSource(className, src.toString(), pool.toArray());
     }
 
-    private static void appendClassHeader(@NonNull StringBuilder src,
-                                          @NonNull String className,
-                                          @NonNull ConstPoolBuilder pool) {
+    private static void appendClassHeader(@NonNull StringBuilder src, @NonNull String className, @NonNull ConstPoolBuilder pool) {
         src.append("package ").append(GeneratedTypes.RUNTIME_PACKAGE).append(";\n");
         src.append("import ").append(GeneratedTypes.IMPORT_COMPILED_TEMPLATE).append(";\n");
         src.append("import ").append(GeneratedTypes.IMPORT_RENDER_OPTIONS).append(";\n");
@@ -77,17 +71,14 @@ final class DynamicRunnerEmitter {
         src.append("  public Component render(JitHost host, TagResolver extraResolver, RenderOptions options) {\n");
     }
 
-    private static void appendEntryGuards(@NonNull StringBuilder src,
-                                          @NonNull GuardPlan guardPlan,
-                                          int kTmpl,
-                                          int kStdNames,
-                                          int kStdTags) {
+    private static void appendEntryGuards(@NonNull StringBuilder src, @NonNull GuardPlan guardPlan, int kTmpl, int kStdNames, int kStdTags) {
         if (guardPlan.checkPreserveOpenColorTags()) {
             src.append("    if (options.preserveOpenColorTags()) {\n");
             src.append("      return JitGuards.trap(host, K").append(kTmpl)
                     .append(", extraResolver, options, TrapReason.OPTIONS_HOOKS_PRESENT);\n");
             src.append("    }\n");
         }
+
         if (guardPlan.requiredStandardMask() != 0) {
             src.append("    if (!JitGuards.checkStandardTags(host, extraResolver, ")
                     .append(guardPlan.requiredStandardMask()).append(", K").append(kStdNames)
@@ -104,9 +95,8 @@ final class DynamicRunnerEmitter {
                                             int kProf,
                                             @NonNull JitTier tier,
                                             boolean usesResolver) {
-        String recordCall = tier == JitTier.TIER2_SPECULATIVE
-                ? "host.recordTier2DynamicRender();"
-                : "host.recordTier1Render();";
+        String recordCall = tier == JitTier.TIER2_SPECULATIVE ? "host.recordTier2DynamicRender();" : "host.recordTier1Render();";
+
         if (usesResolver) {
             src.append("    Object[] slot = AdventureContextBridge.slot();\n");
             src.append("    TagResolver prevBase = AdventureContextBridge.base(slot);\n");
@@ -126,6 +116,7 @@ final class DynamicRunnerEmitter {
             src.append("    ").append(recordCall).append('\n');
             src.append("    return ComponentFrameAssembler.nonNull(").append(resultVar).append(");\n");
         }
+
         src.append("  }\n");
     }
 
@@ -201,9 +192,11 @@ final class DynamicRunnerEmitter {
         if (node instanceof IrInsertingContainer container) {
             String tagVar = ctx.emitResolveOpenTag(container.op());
             List<String> childVars = new ArrayList<>(container.children().size());
+
             for (IrNode child : container.children()) {
                 childVars.add(emitNode(ctx, child));
             }
+
             String kName = ctx.constRef("String", container.op().name());
             String kRaw = ctx.constRef("Component", container.rawComponent());
             String compVar = ctx.nextVar("c");

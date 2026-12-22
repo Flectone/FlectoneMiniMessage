@@ -47,9 +47,7 @@ final class SiteStateLattice {
         };
     }
 
-    static @NonNull SiteState joinPreProcessStyle(@NonNull SiteState current,
-                                                  @NonNull String value,
-                                                  @NonNull Style style) {
+    static @NonNull SiteState joinPreProcessStyle(@NonNull SiteState current, @NonNull String value, @NonNull Style style) {
         return switch (current.kind()) {
             case NONE -> SiteState.preProcessConstStyle(value, style);
             case PREPROCESS_CONST_STYLE -> value.equals(current.expectedPreProcessValue())
@@ -60,9 +58,7 @@ final class SiteStateLattice {
         };
     }
 
-    static @NonNull SiteState joinPreProcessGradient(@NonNull SiteState current,
-                                                     @NonNull String value,
-                                                     @NonNull GradientTag gradient) {
+    static @NonNull SiteState joinPreProcessGradient(@NonNull SiteState current, @NonNull String value, @NonNull GradientTag gradient) {
         return switch (current.kind()) {
             case NONE -> SiteState.preProcessConstGradient(value, gradient);
             case PREPROCESS_CONST_GRADIENT -> value.equals(current.expectedPreProcessValue())

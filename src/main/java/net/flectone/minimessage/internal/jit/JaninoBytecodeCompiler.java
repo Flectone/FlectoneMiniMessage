@@ -20,8 +20,7 @@ import java.util.List;
  */
 final class JaninoBytecodeCompiler implements BytecodeBackend {
 
-    private final ClassLoaderIClassLoader iclassLoader =
-            new ClassLoaderIClassLoader(JaninoBytecodeCompiler.class.getClassLoader());
+    private final ClassLoaderIClassLoader iclassLoader = new ClassLoaderIClassLoader(JaninoBytecodeCompiler.class.getClassLoader());
 
     @Override
     public @NonNull CompileResult compile(@NonNull GeneratedSource source, int maxClassfileBytes) throws Exception {
@@ -35,6 +34,7 @@ final class JaninoBytecodeCompiler implements BytecodeBackend {
         if (bytecode.length > maxClassfileBytes) {
             return new CompileResult.TooLarge(bytecode.length);
         }
+
         return new CompileResult.Compiled(bytecode);
     }
 
