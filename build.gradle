@@ -127,7 +127,7 @@ mavenPublishing {
 
         scm {
             connection = "scm:git:https://github.com/Flectone/ZeroMiniMessage.git"
-            developerConnection = "scm:git:ssh://github.com/TheFaser/ZeroMiniMessage.git"
+            developerConnection = "scm:git:ssh://github.com/Flectone/ZeroMiniMessage.git"
             url = "https://github.com/Flectone/ZeroMiniMessage"
         }
     }

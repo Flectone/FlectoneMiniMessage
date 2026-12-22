@@ -1,0 +1,114 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  validate-and-test:
+    name: Validate, Test & Build
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Validate release version & tag match
+        id: validate
+        run: |
+          VERSION=$(grep '^project_version' gradle.properties | cut -d= -f2 | tr -d ' \r')
+          echo "Resolved project_version: $VERSION"
+          if [[ -z "$VERSION" ]]; then
+            echo "::error::project_version is empty in gradle.properties"
+            exit 1
+          fi
+          if [[ "$VERSION" == *SNAPSHOT* ]]; then
+            echo "::error::Cannot publish a release with SNAPSHOT version ($VERSION). Remove -SNAPSHOT from gradle.properties first."
+            exit 1
+          fi
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "v${VERSION}" ]]; then
+            echo "::error::Git tag '${GITHUB_REF_NAME}' does not match gradle.properties version 'v${VERSION}'."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+
+      - name: Change wrapper permissions
+        run: chmod +x ./gradlew
+
+      - name: Build, test, and generate Javadoc
+        run: ./gradlew check javadoc jar sourcesJar plainJavadocJar --console=plain --no-daemon
+
+      - name: Upload built JARs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ZeroMiniMessage
+          path: build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-maven:
+    name: Publish Release to Maven Central
+    needs: validate-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+
+      - name: Change wrapper permissions
+        run: chmod +x ./gradlew
+
+      - name: Publish Release to Maven Central
+        run: ./gradlew publishToMavenCentral --no-daemon
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_IN_MEMORY_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_IN_MEMORY_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_IN_MEMORY_KEY_PASSWORD }}
+
+  github-release:
+    name: Create GitHub Release
+    needs: [validate-and-test, publish-maven]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built JARs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ZeroMiniMessage
+          path: build/libs
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
+        with:
+          tag_name: v${{ needs.validate-and-test.outputs.version }}
+          name: v${{ needs.validate-and-test.outputs.version }}
+          files: build/libs/*.jar
+          generate_release_notes: true
