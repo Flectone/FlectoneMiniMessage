@@ -34,10 +34,10 @@ DEFAULT_SCENARIOS = [
     "Fallback: Modifying tag (cached)",
     "Fallback: Modifying tag (0% cache)",
 ]
-DEFAULT_ADV_NS = [22665, 2749, 4946, 6919, 541, 5154, 2818, 2810]
-DEFAULT_FMM_NS = [1076, 158, 748, 978, 41, 854, 3574, 4101]
-DEFAULT_ADV_B = [76448, 9616, 22824, 24576, 3160, 19500, 10600, 10408]
-DEFAULT_FMM_B = [3368, 1304, 4760, 3896, 88, 3740, 11368, 12820]
+DEFAULT_ADV_NS = [24313, 2879, 5137, 8160, 565, 5449, 2861, 2906]
+DEFAULT_FMM_NS = [370, 14, 13, 15, 51, 1334, 2963, 2968]
+DEFAULT_ADV_B = [78184, 9688, 22984, 25008, 3160, 19668, 10720, 10552]
+DEFAULT_FMM_B = [1280, 0, 0, 0, 168, 5368, 10632, 10576]
 
 ROW_RE = re.compile(
     r"^\|\s*(.+?)\s*\|\s*([\d,]+)\s*ns\s*\|\s*([\d,]+)\s*ns\s*\|[^|]+\|\s*([\d,]+)\s*B\s*\|\s*([\d,]+)\s*B\s*\|"
@@ -89,7 +89,7 @@ def render_chart(
     bar_h = 0.34
 
     ax.barh(y - bar_h / 2, adv_vals, height=bar_h, label="Adventure MiniMessage 5.2.0", color=adv_color, zorder=3)
-    ax.barh(y + bar_h / 2, fmm_vals, height=bar_h, label="FlectoneMiniMessage", color=fmm_color, zorder=3)
+    ax.barh(y + bar_h / 2, fmm_vals, height=bar_h, label="ZeroMiniMessage", color=fmm_color, zorder=3)
 
     ax.invert_yaxis()
     ax.set_yticks(y)

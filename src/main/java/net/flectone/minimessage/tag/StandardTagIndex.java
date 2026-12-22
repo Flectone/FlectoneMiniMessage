@@ -24,30 +24,51 @@ public final class StandardTagIndex {
 
     private static final EnumSet<StandardTag> ALL_TAGS = EnumSet.allOf(StandardTag.class);
     private static final EnumSet<StandardTag> NO_TAGS = EnumSet.noneOf(StandardTag.class);
+    public static final int ALL_TAGS_MASK = (1 << StandardTag.values().length) - 1;
 
     private static final Map<TagResolver, Set<StandardTag>> STANDARD_RESOLVERS = new IdentityHashMap<>(24);
+    private static final Map<TagResolver, Integer> STANDARD_RESOLVER_MASKS = new IdentityHashMap<>(24);
 
     static {
-        STANDARD_RESOLVERS.put(StandardTags.color(), EnumSet.of(StandardTag.COLOR));
-        STANDARD_RESOLVERS.put(StandardTags.decorations(), EnumSet.of(StandardTag.DECORATION));
-        STANDARD_RESOLVERS.put(StandardTags.reset(), EnumSet.of(StandardTag.RESET));
-        STANDARD_RESOLVERS.put(StandardTags.newline(), EnumSet.of(StandardTag.NEWLINE));
-        STANDARD_RESOLVERS.put(StandardTags.gradient(), EnumSet.of(StandardTag.GRADIENT));
-        STANDARD_RESOLVERS.put(StandardTags.rainbow(), EnumSet.of(StandardTag.RAINBOW));
-        STANDARD_RESOLVERS.put(StandardTags.pride(), EnumSet.of(StandardTag.PRIDE));
-        STANDARD_RESOLVERS.put(StandardTags.transition(), EnumSet.of(StandardTag.TRANSITION));
-        STANDARD_RESOLVERS.put(StandardTags.clickEvent(), EnumSet.of(StandardTag.CLICK));
-        STANDARD_RESOLVERS.put(StandardTags.hoverEvent(), EnumSet.of(StandardTag.HOVER));
-        STANDARD_RESOLVERS.put(StandardTags.insertion(), EnumSet.of(StandardTag.INSERT));
-        STANDARD_RESOLVERS.put(StandardTags.font(), EnumSet.of(StandardTag.FONT));
-        STANDARD_RESOLVERS.put(StandardTags.shadowColor(), EnumSet.of(StandardTag.SHADOW));
-        STANDARD_RESOLVERS.put(StandardTags.keybind(), NO_TAGS);
-        STANDARD_RESOLVERS.put(StandardTags.translatable(), NO_TAGS);
-        STANDARD_RESOLVERS.put(StandardTags.translatableFallback(), NO_TAGS);
-        STANDARD_RESOLVERS.put(StandardTags.selector(), NO_TAGS);
-        STANDARD_RESOLVERS.put(StandardTags.score(), NO_TAGS);
-        STANDARD_RESOLVERS.put(StandardTags.nbt(), NO_TAGS);
-        STANDARD_RESOLVERS.put(StandardTags.defaults(), ALL_TAGS);
+        registerStandard(StandardTags.color(), EnumSet.of(StandardTag.COLOR));
+        registerStandard(StandardTags.decorations(), EnumSet.of(StandardTag.DECORATION));
+        registerStandard(StandardTags.reset(), EnumSet.of(StandardTag.RESET));
+        registerStandard(StandardTags.newline(), EnumSet.of(StandardTag.NEWLINE));
+        registerStandard(StandardTags.gradient(), EnumSet.of(StandardTag.GRADIENT));
+        registerStandard(StandardTags.rainbow(), EnumSet.of(StandardTag.RAINBOW));
+        registerStandard(StandardTags.pride(), EnumSet.of(StandardTag.PRIDE));
+        registerStandard(StandardTags.transition(), EnumSet.of(StandardTag.TRANSITION));
+        registerStandard(StandardTags.clickEvent(), EnumSet.of(StandardTag.CLICK));
+        registerStandard(StandardTags.hoverEvent(), EnumSet.of(StandardTag.HOVER));
+        registerStandard(StandardTags.insertion(), EnumSet.of(StandardTag.INSERT));
+        registerStandard(StandardTags.font(), EnumSet.of(StandardTag.FONT));
+        registerStandard(StandardTags.shadowColor(), EnumSet.of(StandardTag.SHADOW));
+        registerStandard(StandardTags.keybind(), NO_TAGS);
+        registerStandard(StandardTags.translatable(), NO_TAGS);
+        registerStandard(StandardTags.translatableFallback(), NO_TAGS);
+        registerStandard(StandardTags.selector(), NO_TAGS);
+        registerStandard(StandardTags.score(), NO_TAGS);
+        registerStandard(StandardTags.nbt(), NO_TAGS);
+        registerStandard(StandardTags.defaults(), ALL_TAGS);
+    }
+
+    private static void registerStandard(@NonNull TagResolver resolver, @NonNull Set<StandardTag> tags) {
+        STANDARD_RESOLVERS.put(resolver, tags);
+        STANDARD_RESOLVER_MASKS.put(resolver, toMask(tags));
+    }
+
+    public static int bit(@NonNull StandardTag tag) {
+        return 1 << tag.ordinal();
+    }
+
+    private static int toMask(@NonNull Set<StandardTag> tags) {
+        int mask = 0;
+
+        for (StandardTag tag : tags) {
+            mask |= bit(tag);
+        }
+
+        return mask;
     }
 
     private enum Owner {
@@ -103,6 +124,94 @@ public final class StandardTagIndex {
     }
 
     /**
+     * Zero-allocation bitmask variant of {@link #fastStandardTags(TagResolver)}.
+     *
+     * @param root the root tag resolver
+     * @return bitmask of fast-pathed {@link StandardTag} ordinals
+     */
+    public static int fastStandardTagsMask(@NonNull TagResolver root) {
+        if (root == TagResolver.empty()) return 0;
+
+        if (root instanceof StandardTagBundle bundle) {
+            return bundle.fastMask;
+        }
+
+        Integer direct = STANDARD_RESOLVER_MASKS.get(root);
+        if (direct != null) return direct;
+
+        return (int) scanMask(root, 0L);
+    }
+
+    /**
+     * Computes the combined fast-tag bitmask for {@code base} layered underneath {@code extra}
+     * without allocating a wrapper resolver.
+     *
+     * @param base lower-priority resolver
+     * @param extra higher-priority resolver
+     * @return bitmask of fast-pathed {@link StandardTag} ordinals
+     */
+    public static int fastStandardTagsMask(@NonNull TagResolver base, @NonNull TagResolver extra) {
+        if (extra == TagResolver.empty()) return fastStandardTagsMask(base);
+        if (base == TagResolver.empty()) return fastStandardTagsMask(extra);
+
+        long state = scanMask(extra, 0L);
+        state = scanMask(base, state);
+        return (int) state;
+    }
+
+    private static long scanMask(@NonNull TagResolver resolver, long state) {
+        if (resolver == TagResolver.empty()) return state;
+
+        int fast = (int) state;
+        int blocked = (int) (state >>> 32);
+
+        if (resolver instanceof StandardTagBundle bundle) {
+            fast |= (bundle.fastMask & ~blocked);
+            blocked |= bundle.blockedMask;
+            return (fast & 0xFFFFFFFFL) | ((long) blocked << 32);
+        }
+
+        if (resolver instanceof LazyTagResolver lazy) {
+            long cur = state;
+
+            for (int i = lazy.size() - 1; i >= 0; i--) {
+                cur = scanMask(lazy.get(i), cur);
+            }
+
+            return cur;
+        }
+
+        Integer standard = STANDARD_RESOLVER_MASKS.get(resolver);
+        if (standard != null) {
+            fast |= (standard & ~blocked);
+            return (fast & 0xFFFFFFFFL) | ((long) blocked << 32);
+        }
+
+        if (resolver instanceof CachingTagResolver caching) {
+            if (caching.singleName() != null) {
+                StandardTag tag = tagForName(caching.singleName());
+                if (tag != null) blocked |= bit(tag);
+            } else if (caching.names() != null) {
+                for (String name : caching.names()) {
+                    StandardTag tag = tagForName(name);
+                    if (tag != null) blocked |= bit(tag);
+                }
+            }
+
+            return (fast & 0xFFFFFFFFL) | ((long) blocked << 32);
+        }
+
+        if (resolver instanceof TagResolver.Single single) {
+            StandardTag tag = tagForName(single.key());
+            if (tag != null) blocked |= bit(tag);
+            return (fast & 0xFFFFFFFFL) | ((long) blocked << 32);
+        }
+
+        blocked |= (ALL_TAGS_MASK & ~fast);
+        return (fast & 0xFFFFFFFFL) | ((long) blocked << 32);
+    }
+
+    /**
      * Checks whether the highest-priority resolver owning {@code name} in {@code root} is the
      * standard Adventure resolver for {@code expected}.
      *
@@ -113,6 +222,27 @@ public final class StandardTagIndex {
      */
     public static boolean isStandardOwner(@NonNull TagResolver root, @NonNull String name, @NonNull StandardTag expected) {
         return checkOwner(root, name, expected) == Owner.STANDARD;
+    }
+
+    /**
+     * Checks whether {@code base} layered underneath {@code extra} resolves {@code name} via the standard resolver.
+     *
+     * @param base lower-priority resolver
+     * @param extra higher-priority resolver
+     * @param name lowercase tag name
+     * @param expected expected standard tag category
+     * @return {@code true} if the standard resolver owns this tag
+     */
+    public static boolean isStandardOwner(@NonNull TagResolver base,
+                                          @NonNull TagResolver extra,
+                                          @NonNull String name,
+                                          @NonNull StandardTag expected) {
+        if (extra != TagResolver.empty()) {
+            Owner extraOwner = checkOwner(extra, name, expected);
+            if (extraOwner != Owner.NONE) return extraOwner == Owner.STANDARD;
+        }
+
+        return checkOwner(base, name, expected) == Owner.STANDARD;
     }
 
     /**
@@ -153,9 +283,7 @@ public final class StandardTagIndex {
         };
     }
 
-    private static void scan(@NonNull TagResolver resolver,
-                             @NonNull EnumSet<StandardTag> fast,
-                             @NonNull EnumSet<StandardTag> blocked) {
+    private static void scan(@NonNull TagResolver resolver, @NonNull EnumSet<StandardTag> fast, @NonNull EnumSet<StandardTag> blocked) {
         if (resolver == TagResolver.empty()) return;
 
         if (resolver instanceof StandardTagBundle bundle) {
@@ -254,6 +382,8 @@ public final class StandardTagIndex {
         private final TagResolver[] resolvers;
         private final EnumSet<StandardTag> fastTags;
         private final EnumSet<StandardTag> blockedTags;
+        private final int fastMask;
+        private final int blockedMask;
 
         private StandardTagBundle(TagResolver @NonNull [] resolvers,
                                   @NonNull EnumSet<StandardTag> fastTags,
@@ -261,6 +391,8 @@ public final class StandardTagIndex {
             this.resolvers = resolvers;
             this.fastTags = fastTags;
             this.blockedTags = blockedTags;
+            this.fastMask = toMask(fastTags);
+            this.blockedMask = toMask(blockedTags);
         }
 
         @Override

@@ -1,6 +1,6 @@
 ---
 name: Suggestion
-about: Suggest a feature or optimization for FlectoneMiniMessage
+about: Suggest a feature or optimization for ZeroMiniMessage
 title: '[SUGGESTION] '
 labels: enhancement
 assignees: ''

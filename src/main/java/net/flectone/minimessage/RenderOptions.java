@@ -43,7 +43,10 @@ public final class RenderOptions {
     /**
      * Builder for {@link RenderOptions}.
      */
-    public static class RenderOptionsBuilder {
+    public static final class RenderOptionsBuilder {
+
+        private RenderOptionsBuilder() {
+        }
 
         /**
          * Configures a custom replacement tag for unresolved tags matching {@code predicate}.

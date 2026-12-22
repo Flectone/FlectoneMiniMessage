@@ -1,6 +1,6 @@
 package net.flectone.minimessage.benchmark;
 
-import net.flectone.minimessage.FlectoneMiniMessage;
+import net.flectone.minimessage.ZeroMiniMessage;
 import net.flectone.minimessage.RenderOptions;
 import net.flectone.minimessage.converter.LegacyColorConverter;
 import net.kyori.adventure.text.Component;
@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * JMH CPU latency (ns/op) and GC allocation (B/op via {@code -prof gc}) benchmark comparing
- * Adventure's built-in {@link MiniMessage} against {@link FlectoneMiniMessage} using default
+ * Adventure's built-in {@link MiniMessage} against {@link ZeroMiniMessage} using default
  * configurations and identical {@link TagResolver} instances.
  *
  * <p>Covers best-case cached templates, realistic pipelines, 0% cache hit rates with the default
@@ -62,8 +62,8 @@ public class MiniMessageBenchmark {
 
     private MiniMessage adventure;
     private MiniMessage adventureWithMod;
-    private FlectoneMiniMessage fmm;
-    private FlectoneMiniMessage fmmWithMod;
+    private ZeroMiniMessage fmm;
+    private ZeroMiniMessage fmmWithMod;
     private TagResolver chatResolver;
     private RenderOptions legacyOpts;
 
@@ -80,7 +80,7 @@ public class MiniMessageBenchmark {
     @Setup
     public void setup() {
         adventure = MiniMessage.miniMessage();
-        fmm = FlectoneMiniMessage.builder().build();
+        fmm = ZeroMiniMessage.builder().build();
 
         chatResolver = TagResolver.builder()
                 .resolver(TagResolver.resolver("fcolor", (a, c) -> Tag.preProcessParsed(a.hasNext() && a.pop().value().equals("1") ? "<#A6D8FF>" : "<#E6F2FF>")))
@@ -96,7 +96,7 @@ public class MiniMessageBenchmark {
                 .resolver(TagResolver.resolver("upper", (a, c) -> upperTag))
                 .build();
         adventureWithMod = MiniMessage.builder().tags(modTags).build();
-        fmmWithMod = FlectoneMiniMessage.builder().tags(modTags).build();
+        fmmWithMod = ZeroMiniMessage.builder().tags(modTags).build();
 
         legacyOpts = RenderOptions.builder().legacyColors(true).build();
 
@@ -232,7 +232,7 @@ public class MiniMessageBenchmark {
                 Runtime.getRuntime().availableProcessors());
 
         String header = String.format("| %-38s | %17s | %18s | %9s | %16s | %17s | %11s |",
-                "Scenario", "Adventure (ns/op)", "FlectoneMM (ns/op)", "CPU Diff", "Adventure (B/op)", "FlectoneMM (B/op)", "Memory Diff");
+                "Scenario", "Adventure (ns/op)", "ZeroMM (ns/op)", "CPU Diff", "Adventure (B/op)", "ZeroMM (B/op)", "Memory Diff");
         String divider = String.format("| %-38s | %17s | %18s | %9s | %16s | %17s | %11s |",
                 "-".repeat(38), "-".repeat(16) + ":", "-".repeat(17) + ":", "-".repeat(8) + ":",
                 "-".repeat(15) + ":", "-".repeat(16) + ":", "-".repeat(10) + ":");

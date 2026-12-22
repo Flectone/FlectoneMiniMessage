@@ -14,6 +14,7 @@ repositories {
 dependencies {
     api "net.kyori:adventure-api:$adventure_version"
     api "net.kyori:adventure-text-minimessage:$adventure_version"
+    implementation "org.codehaus.janino:janino:$janino_version"
     compileOnly "org.jspecify:jspecify:$jspecify_version"
     compileOnly "org.projectlombok:lombok:$lombok_version"
     annotationProcessor "org.projectlombok:lombok:$lombok_version"
@@ -43,6 +44,7 @@ tasks.withType(JavaCompile).configureEach {
 tasks.withType(Javadoc).configureEach {
     options.encoding = 'UTF-8'
     options.addStringOption('Xdoclint:none', '-quiet')
+    exclude '**/internal/**'
 }
 
 tasks.named('test') {
@@ -67,9 +69,33 @@ tasks.named('test') {
 
 tasks.register('benchmark', JavaExec) {
     group = 'verification'
-    description = 'Runs JMH CPU and GC allocation benchmarks comparing Adventure MiniMessage vs FlectoneMiniMessage.'
+    description = 'Runs JMH CPU and GC allocation benchmarks comparing Adventure MiniMessage vs ZeroMiniMessage.'
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'net.flectone.minimessage.benchmark.MiniMessageBenchmark'
+    jvmArgs '-Xms512m', '-Xmx512m', '-Dfile.encoding=UTF-8'
+}
+
+tasks.register('pulseBenchmark', JavaExec) {
+    group = 'verification'
+    description = 'Runs JMH benchmarks modeling real FlectonePulse workloads and JIT trap/deoptimization scenarios.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'net.flectone.minimessage.benchmark.FlectonePulseWorkloadBenchmark'
+    jvmArgs '-Xms512m', '-Xmx512m', '-Dfile.encoding=UTF-8'
+}
+
+tasks.register('chaosBenchmark', JavaExec) {
+    group = 'verification'
+    description = 'Runs JMH benchmarks modeling extreme & chaotic FlectonePulse config permutations.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'net.flectone.minimessage.benchmark.FlectonePulseChaosBenchmark'
+    jvmArgs '-Xms512m', '-Xmx512m', '-Dfile.encoding=UTF-8'
+}
+
+tasks.register('userConfigsBenchmark', JavaExec) {
+    group = 'verification'
+    description = 'Runs JMH benchmarks from real community user configs in configs.zip.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'net.flectone.minimessage.benchmark.UserConfigsBenchmark'
     jvmArgs '-Xms512m', '-Xmx512m', '-Dfile.encoding=UTF-8'
 }
 
@@ -77,12 +103,12 @@ mavenPublishing {
     publishToMavenCentral(true)
     signAllPublications()
 
-    coordinates(maven_group, "flectoneminimessage", project_version)
+    coordinates(maven_group, "zerominimessage", project_version)
 
     pom {
-        name = "FlectoneMiniMessage"
+        name = "ZeroMiniMessage"
         description = "Fast, low-allocation MiniMessage template engine and legacy color converter for Adventure 5.2+"
-        url = "https://github.com/TheFaser/FlectoneMiniMessage"
+        url = "https://github.com/Flectone/ZeroMiniMessage"
 
         licenses {
             license {
@@ -100,9 +126,9 @@ mavenPublishing {
         }
 
         scm {
-            connection = "scm:git:https://github.com/TheFaser/FlectoneMiniMessage.git"
-            developerConnection = "scm:git:ssh://github.com/TheFaser/FlectoneMiniMessage.git"
-            url = "https://github.com/TheFaser/FlectoneMiniMessage"
+            connection = "scm:git:https://github.com/Flectone/ZeroMiniMessage.git"
+            developerConnection = "scm:git:ssh://github.com/TheFaser/ZeroMiniMessage.git"
+            url = "https://github.com/Flectone/ZeroMiniMessage"
         }
     }
 }

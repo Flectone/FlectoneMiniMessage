@@ -78,6 +78,7 @@ public final class LegacyColorConverter {
 
         char singleMarker = 0;
         int startIndex = 0;
+
         if (firstHash < 0 && text.indexOf('\\') < 0) {
             if (firstAmp >= 0 && firstSec < 0) {
                 singleMarker = '&';
@@ -189,6 +190,7 @@ public final class LegacyColorConverter {
                 out = ensureBuilder(out, text, lastCopy, i);
                 if (fastReset && openTags > 1) out.append("<reset>");
                 out.append("<#");
+
                 for (int d = 0; d < 6; d++) {
                     out.append(text.charAt(nextIdx + 2 + d * 2));
                 }
@@ -246,6 +248,7 @@ public final class LegacyColorConverter {
         }
 
         if (out == null) return text;
+
         if (lastCopy < length) {
             out.append(text, lastCopy, length);
         }
@@ -281,6 +284,7 @@ public final class LegacyColorConverter {
 
     private static boolean isBungeeHex(@NonNull String text, int start) {
         if (start + 12 > text.length()) return false;
+
         for (int d = 0; d < 6; d++) {
             char marker = text.charAt(start + d * 2);
             if (marker != '&' && marker != '§') return false;

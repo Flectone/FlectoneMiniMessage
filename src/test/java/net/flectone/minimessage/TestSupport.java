@@ -29,7 +29,7 @@ final class TestSupport {
             .emitVirtuals(false)
             .build();
 
-    static final FlectoneMiniMessage ENGINE = FlectoneMiniMessage.builder()
+    static final ZeroMiniMessage ENGINE = ZeroMiniMessage.builder()
             .tags(TagResolver.empty())
             .build();
 

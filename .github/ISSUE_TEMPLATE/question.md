@@ -1,6 +1,6 @@
 ---
 name: Question
-about: Ask a question about FlectoneMiniMessage
+about: Ask a question about ZeroMiniMessage
 title: '[QUESTION] '
 labels: question
 assignees: ''
