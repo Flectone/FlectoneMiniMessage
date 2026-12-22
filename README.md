@@ -62,7 +62,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'net.flectone:flectoneminimessage:1.0.0'
+    implementation 'net.flectone:flectoneminimessage:1.1.0'
 }
 ```
 
@@ -74,7 +74,7 @@ repositories {
 }
 
 dependencies {
-    implementation("net.flectone:flectoneminimessage:1.0.0")
+    implementation("net.flectone:flectoneminimessage:1.1.0")
 }
 ```
 
@@ -84,7 +84,7 @@ dependencies {
 <dependency>
     <groupId>net.flectone</groupId>
     <artifactId>flectoneminimessage</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
 </dependency>
 ```
 
