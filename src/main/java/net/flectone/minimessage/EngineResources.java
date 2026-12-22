@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Engine-owned mutable resources container detached atomically on {@link FlectoneMiniMessage#close()}.
+ * Engine-owned mutable resources container detached atomically on {@link ZeroMiniMessage#close()}.
  *
  * <p>Holding all caches, modifying-tag prefixes, per-template JIT slots, and the {@link JitEngine}
  * behind a single {@link EngineLifecycle} swap eliminates {@code close()}-vs-{@code put()} races and
@@ -38,7 +38,7 @@ final class EngineResources {
     private final @Nullable BoundedCache<CompiledTemplate, TemplateProfile> slotMap;
 
     EngineResources(@NonNull TemplateCache templateCache,
-                    @NonNull FlectoneMiniMessageProperties properties,
+                    @NonNull ZeroMiniMessageProperties properties,
                     boolean jitEnabled,
                     @Nullable JitMetricsCollector metrics) {
         this.templateCache = templateCache;

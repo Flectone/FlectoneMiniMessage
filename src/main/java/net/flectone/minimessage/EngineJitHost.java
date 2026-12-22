@@ -14,17 +14,17 @@ import org.jspecify.annotations.Nullable;
 import java.util.function.Function;
 
 /**
- * Single concrete {@link JitHost} adapter owned by {@link FlectoneMiniMessage}.
+ * Single concrete {@link JitHost} adapter owned by {@link ZeroMiniMessage}.
  *
- * <p>Keeps internal JIT hooks off the public {@link FlectoneMiniMessage} class while remaining
+ * <p>Keeps internal JIT hooks off the public {@link ZeroMiniMessage} class while remaining
  * monomorphic for HotSpot C2 CHA inlining.</p>
  */
 final class EngineJitHost implements JitHost {
 
-    private final FlectoneMiniMessage engine;
+    private final ZeroMiniMessage engine;
     private final Function<String, TemplateAst> astCompiler = this::compileAst;
 
-    EngineJitHost(@NonNull FlectoneMiniMessage engine) {
+    EngineJitHost(@NonNull ZeroMiniMessage engine) {
         this.engine = engine;
     }
 

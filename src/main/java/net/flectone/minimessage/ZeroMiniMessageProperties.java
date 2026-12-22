@@ -7,18 +7,18 @@ import java.util.Locale;
 import java.util.function.Function;
 
 /**
- * Immutable configuration properties passed when constructing a {@link FlectoneMiniMessage} instance.
+ * Immutable configuration properties passed when constructing a {@link ZeroMiniMessage} instance.
  *
- * <p>Supports JVM system properties ({@code -Dflectone.minimessage.*}) and environment variables
- * ({@code FLECTONE_MINIMESSAGE_*}), with system properties taking precedence over environment
+ * <p>Supports JVM system properties ({@code -Dzero.minimessage.*}) and environment variables
+ * ({@code ZERO_MINIMESSAGE_*}), with system properties taking precedence over environment
  * variables. Property names deliberately omit {@code net.} so they are unaffected by ShadowJar
  * package relocation.</p>
  *
- * <p>To reload configuration at runtime, close the old {@link FlectoneMiniMessage} instance via
- * {@link FlectoneMiniMessage#close()} and construct a new instance with updated properties.</p>
+ * <p>To reload configuration at runtime, close the old {@link ZeroMiniMessage} instance via
+ * {@link ZeroMiniMessage#close()} and construct a new instance with updated properties.</p>
  */
 @lombok.Builder(toBuilder = true, builderClassName = "Builder")
-public record FlectoneMiniMessageProperties(
+public record ZeroMiniMessageProperties(
         boolean jitEnabled,
         boolean jitSpeculative,
         boolean jitFallbackDirect,
@@ -42,9 +42,9 @@ public record FlectoneMiniMessageProperties(
 ) {
 
     /** Relocation-safe JVM system property prefix. */
-    public static final String PROPERTY_PREFIX = "flectone.minimessage.";
+    public static final String PROPERTY_PREFIX = "zero.minimessage.";
     /** Environment variable prefix. */
-    public static final String ENV_PREFIX = "FLECTONE_MINIMESSAGE_";
+    public static final String ENV_PREFIX = "ZERO_MINIMESSAGE_";
 
     public static final String PROP_JIT_ENABLED = PROPERTY_PREFIX + "jit.enabled";
     public static final String PROP_JIT_SPECULATIVE = PROPERTY_PREFIX + "jit.speculative";
@@ -68,7 +68,7 @@ public record FlectoneMiniMessageProperties(
     public static final String PROP_METRICS_MAX_ERROR_TYPES = PROPERTY_PREFIX + "metrics.max-error-types";
 
     /** Built-in default property values (ignoring system properties and environment variables). */
-    public static final FlectoneMiniMessageProperties DEFAULTS = new FlectoneMiniMessageProperties(
+    public static final ZeroMiniMessageProperties DEFAULTS = new ZeroMiniMessageProperties(
             true,
             true,
             true,
@@ -91,7 +91,7 @@ public record FlectoneMiniMessageProperties(
             8
     );
 
-    public FlectoneMiniMessageProperties {
+    public ZeroMiniMessageProperties {
         jitWorkerIdleTimeoutSeconds = Math.max(1L, jitWorkerIdleTimeoutSeconds);
         jitQueueCapacity = Math.max(1, jitQueueCapacity);
         jitProfileStartThreshold = Math.max(1, jitProfileStartThreshold);
@@ -112,11 +112,11 @@ public record FlectoneMiniMessageProperties(
 
     /**
      * Loads properties starting from {@link #DEFAULTS} with overrides from JVM system properties
-     * ({@code -Dflectone.minimessage.*}) and environment variables ({@code FLECTONE_MINIMESSAGE_*}).
+     * ({@code -Dzero.minimessage.*}) and environment variables ({@code ZERO_MINIMESSAGE_*}).
      *
      * @return resolved properties
      */
-    public static @NonNull FlectoneMiniMessageProperties fromEnvironment() {
+    public static @NonNull ZeroMiniMessageProperties fromEnvironment() {
         return DEFAULTS.withEnvironmentOverrides();
     }
 
@@ -126,13 +126,13 @@ public record FlectoneMiniMessageProperties(
      *
      * @return properties with runtime environment overrides applied
      */
-    public @NonNull FlectoneMiniMessageProperties withEnvironmentOverrides() {
+    public @NonNull ZeroMiniMessageProperties withEnvironmentOverrides() {
         return withOverrides(System::getProperty, System::getenv);
     }
 
-    @NonNull FlectoneMiniMessageProperties withOverrides(@NonNull Function<String, @Nullable String> propLookup,
+    @NonNull ZeroMiniMessageProperties withOverrides(@NonNull Function<String, @Nullable String> propLookup,
                                                          @NonNull Function<String, @Nullable String> envLookup) {
-        return new FlectoneMiniMessageProperties(
+        return new ZeroMiniMessageProperties(
                 parseBool(propLookup, envLookup, PROP_JIT_ENABLED, jitEnabled),
                 parseBool(propLookup, envLookup, PROP_JIT_SPECULATIVE, jitSpeculative),
                 parseBool(propLookup, envLookup, PROP_JIT_FALLBACK_DIRECT, jitFallbackDirect),
@@ -157,8 +157,8 @@ public record FlectoneMiniMessageProperties(
     }
 
     /**
-     * Converts a system property key (e.g. {@code flectone.minimessage.jit.enabled}) into its
-     * corresponding environment variable name (e.g. {@code FLECTONE_MINIMESSAGE_JIT_ENABLED}).
+     * Converts a system property key (e.g. {@code zero.minimessage.jit.enabled}) into its
+     * corresponding environment variable name (e.g. {@code ZERO_MINIMESSAGE_JIT_ENABLED}).
      */
     public static @NonNull String toEnvKey(@NonNull String propertyKey) {
         return propertyKey.replace('.', '_').replace('-', '_').toUpperCase(Locale.ROOT);

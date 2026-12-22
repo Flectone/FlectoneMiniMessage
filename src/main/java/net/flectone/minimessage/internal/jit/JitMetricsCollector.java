@@ -1,7 +1,7 @@
 package net.flectone.minimessage.internal.jit;
 
 import lombok.RequiredArgsConstructor;
-import net.flectone.minimessage.FlectoneMiniMessageProperties;
+import net.flectone.minimessage.ZeroMiniMessageProperties;
 import net.flectone.minimessage.JitMetricsSnapshot;
 import net.flectone.minimessage.JitMetricsSnapshot.CacheStats;
 import net.flectone.minimessage.JitMetricsSnapshot.CompileStats;
@@ -22,7 +22,7 @@ import java.util.function.IntSupplier;
 
 /**
  * Lock-free, strictly anonymized {@link LongAdder}-backed telemetry collector attached
- * to each {@code FlectoneMiniMessage} instance.
+ * to each {@code ZeroMiniMessage} instance.
  *
  * <p>Internal API — not part of the public contract.</p>
  */
@@ -35,7 +35,7 @@ public final class JitMetricsCollector {
     private static final SiteKind[] SITE_KINDS = SiteKind.values();
 
     private final boolean emptyDefaultTagsEngine;
-    private final @NonNull FlectoneMiniMessageProperties properties;
+    private final @NonNull ZeroMiniMessageProperties properties;
     private final @NonNull IntSupplier activeClassesSupplier;
     private final AtomicLong lastDrainAtMs = new AtomicLong(System.currentTimeMillis());
 

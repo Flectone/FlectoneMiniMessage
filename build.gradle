@@ -69,7 +69,7 @@ tasks.named('test') {
 
 tasks.register('benchmark', JavaExec) {
     group = 'verification'
-    description = 'Runs JMH CPU and GC allocation benchmarks comparing Adventure MiniMessage vs FlectoneMiniMessage.'
+    description = 'Runs JMH CPU and GC allocation benchmarks comparing Adventure MiniMessage vs ZeroMiniMessage.'
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'net.flectone.minimessage.benchmark.MiniMessageBenchmark'
     jvmArgs '-Xms512m', '-Xmx512m', '-Dfile.encoding=UTF-8'
@@ -103,12 +103,12 @@ mavenPublishing {
     publishToMavenCentral(true)
     signAllPublications()
 
-    coordinates(maven_group, "flectoneminimessage", project_version)
+    coordinates(maven_group, "zerominimessage", project_version)
 
     pom {
-        name = "FlectoneMiniMessage"
+        name = "ZeroMiniMessage"
         description = "Fast, low-allocation MiniMessage template engine and legacy color converter for Adventure 5.2+"
-        url = "https://github.com/TheFaser/FlectoneMiniMessage"
+        url = "https://github.com/Flectone/ZeroMiniMessage"
 
         licenses {
             license {
@@ -126,9 +126,9 @@ mavenPublishing {
         }
 
         scm {
-            connection = "scm:git:https://github.com/TheFaser/FlectoneMiniMessage.git"
-            developerConnection = "scm:git:ssh://github.com/TheFaser/FlectoneMiniMessage.git"
-            url = "https://github.com/TheFaser/FlectoneMiniMessage"
+            connection = "scm:git:https://github.com/Flectone/ZeroMiniMessage.git"
+            developerConnection = "scm:git:ssh://github.com/TheFaser/ZeroMiniMessage.git"
+            url = "https://github.com/Flectone/ZeroMiniMessage"
         }
     }
 }

@@ -5,7 +5,7 @@ import org.jspecify.annotations.NonNull;
 import java.util.Map;
 
 /**
- * Immutable, strictly anonymized telemetry snapshot of {@link FlectoneMiniMessage} execution,
+ * Immutable, strictly anonymized telemetry snapshot of {@link ZeroMiniMessage} execution,
  * JIT compilation, traps, deoptimizations, and Adventure fallback causes.
  *
  * <p>No template strings, user text, custom tag names, arguments, or exception messages are ever

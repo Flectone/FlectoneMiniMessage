@@ -1,4 +1,4 @@
-# FlectoneMiniMessage
+# ZeroMiniMessage
 
 A fast, low-allocation MiniMessage template engine and legacy color converter for Adventure 5.2+.
 
@@ -15,7 +15,7 @@ Compiles MiniMessage strings into flat instruction lists, JIT-compiles hot templ
 
 ## Benchmarks
 
-Measured with **JMH 1.37** (`Mode.AverageTime`, `-prof gc`, 2 forks, 3 warmup + 5 measurement iterations) on **Java 25** against Adventure `5.2.0`, using default configs (`FlectoneMiniMessage.builder().build()`, bounded 4096-entry cache) and identical `TagResolver` instances.
+Measured with **JMH 1.37** (`Mode.AverageTime`, `-prof gc`, 2 forks, 3 warmup + 5 measurement iterations) on **Java 25** against Adventure `5.2.0`, using default configs (`ZeroMiniMessage.builder().build()`, bounded 4096-entry cache) and identical `TagResolver` instances.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/benchmark-cpu-dark.png">
@@ -27,7 +27,7 @@ Measured with **JMH 1.37** (`Mode.AverageTime`, `-prof gc`, 2 forks, 3 warmup + 
   <img alt="Heap Allocation Benchmark" src="docs/benchmark-memory-light.png">
 </picture>
 
-| Scenario | Adventure 5.2.0 (ns/op) | FlectoneMM (ns/op) | CPU Diff | Adventure 5.2.0 (B/op) | FlectoneMM (B/op) | Memory Diff |
+| Scenario | Adventure 5.2.0 (ns/op) | ZeroMM (ns/op) | CPU Diff | Adventure 5.2.0 (B/op) | ZeroMM (B/op) | Memory Diff |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Chat template (cached, same resolver) | 24,313 ns | 370 ns | **-98.5%** | 78,184 B | 1,280 B | **-98.4%** |
 | Simple styled chat (cached) | 2,879 ns | 14 ns | **-99.5%** | 9,688 B | 0 B | **-100.0%** |
@@ -62,7 +62,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'net.flectone:flectoneminimessage:1.1.0'
+    implementation 'net.flectone:zerominimessage:1.1.0'
 }
 ```
 
@@ -74,7 +74,7 @@ repositories {
 }
 
 dependencies {
-    implementation("net.flectone:flectoneminimessage:1.1.0")
+    implementation("net.flectone:zerominimessage:1.1.0")
 }
 ```
 
@@ -83,7 +83,7 @@ dependencies {
 ```xml
 <dependency>
     <groupId>net.flectone</groupId>
-    <artifactId>flectoneminimessage</artifactId>
+    <artifactId>zerominimessage</artifactId>
     <version>1.1.0</version>
 </dependency>
 ```
@@ -93,10 +93,10 @@ dependencies {
 ### 1. Basic deserialize and serialize
 
 ```java
-import net.flectone.minimessage.FlectoneMiniMessage;
+import net.flectone.minimessage.ZeroMiniMessage;
 import net.kyori.adventure.text.Component;
 
-FlectoneMiniMessage mm = FlectoneMiniMessage.flectoneMiniMessage();
+ZeroMiniMessage mm = ZeroMiniMessage.zeroMiniMessage();
 
 Component component = mm.deserialize("<gradient:#A6D8FF:#5494FF><b>Hello world!</b></gradient>");
 String serialized = mm.serialize(component);
@@ -182,13 +182,13 @@ Component clean = mm.convertComponent(foreign);
 ### 6. Custom builder, cache, and render options
 
 ```java
-import net.flectone.minimessage.FlectoneMiniMessage;
+import net.flectone.minimessage.ZeroMiniMessage;
 import net.flectone.minimessage.RenderOptions;
 import net.flectone.minimessage.TemplateCache;
 import net.flectone.minimessage.tag.StandardTagIndex;
 import net.kyori.adventure.text.minimessage.tag.standard.StandardTags;
 
-FlectoneMiniMessage custom = FlectoneMiniMessage.builder()
+ZeroMiniMessage custom = ZeroMiniMessage.builder()
         // Pre-indexed standard tag bundle for O(1) EnumSet checks
         .tags(StandardTagIndex.bundle(
                 StandardTags.color(),
@@ -215,22 +215,22 @@ Extra resolver utilities included in `net.flectone.minimessage.tag`:
 
 ### 7. JIT configuration, lifecycle, and telemetry
 
-`FlectoneMiniMessage` implements `AutoCloseable`. Call `close()` on plugin reload or shutdown to detach caches, stop the background JIT worker thread, and allow generated hidden classes to be garbage-collected.
+`ZeroMiniMessage` implements `AutoCloseable`. Call `close()` on plugin reload or shutdown to detach caches, stop the background JIT worker thread, and allow generated hidden classes to be garbage-collected.
 
-Configure JIT and cache behavior with `FlectoneMiniMessageProperties` (system properties override environment variables):
+Configure JIT and cache behavior with `ZeroMiniMessageProperties` (system properties override environment variables):
 
 ```java
-import net.flectone.minimessage.FlectoneMiniMessage;
-import net.flectone.minimessage.FlectoneMiniMessageProperties;
+import net.flectone.minimessage.ZeroMiniMessage;
+import net.flectone.minimessage.ZeroMiniMessageProperties;
 import net.flectone.minimessage.JitMetricsSnapshot;
 
-FlectoneMiniMessageProperties props = FlectoneMiniMessageProperties.fromEnvironment()
+ZeroMiniMessageProperties props = ZeroMiniMessageProperties.fromEnvironment()
         .toBuilder()
         .jitEnabled(true)
         .jitCompileThreshold(64)
         .build();
 
-try (FlectoneMiniMessage engine = FlectoneMiniMessage.builder().properties(props).build()) {
+try (ZeroMiniMessage engine = ZeroMiniMessage.builder().properties(props).build()) {
     engine.deserialize("<green>Hello!");
     JitMetricsSnapshot delta = engine.drainMetricsSnapshot();
 }
@@ -238,11 +238,11 @@ try (FlectoneMiniMessage engine = FlectoneMiniMessage.builder().properties(props
 
 | System property | Environment variable | Default | Description |
 | --- | --- | ---: | --- |
-| `flectone.minimessage.jit.enabled` | `FLECTONE_MINIMESSAGE_JIT_ENABLED` | `true` | Enable or disable background JIT compilation |
-| `flectone.minimessage.jit.compile-threshold` | `FLECTONE_MINIMESSAGE_JIT_COMPILE_THRESHOLD` | `64` | Renders before enqueuing JIT compilation |
-| `flectone.minimessage.jit.max-active-classes` | `FLECTONE_MINIMESSAGE_JIT_MAX_ACTIVE_CLASSES` | `512` | Max live JIT-compiled hidden classes |
-| `flectone.minimessage.cache.template-size` | `FLECTONE_MINIMESSAGE_CACHE_TEMPLATE_SIZE` | `4096` | Bounded template cache size (`0` disables) |
-| `flectone.minimessage.metrics.enabled` | `FLECTONE_MINIMESSAGE_METRICS_ENABLED` | `true` | Enable anonymous `LongAdder` JIT telemetry |
+| `zero.minimessage.jit.enabled` | `ZERO_MINIMESSAGE_JIT_ENABLED` | `true` | Enable or disable background JIT compilation |
+| `zero.minimessage.jit.compile-threshold` | `ZERO_MINIMESSAGE_JIT_COMPILE_THRESHOLD` | `64` | Renders before enqueuing JIT compilation |
+| `zero.minimessage.jit.max-active-classes` | `ZERO_MINIMESSAGE_JIT_MAX_ACTIVE_CLASSES` | `512` | Max live JIT-compiled hidden classes |
+| `zero.minimessage.cache.template-size` | `ZERO_MINIMESSAGE_CACHE_TEMPLATE_SIZE` | `4096` | Bounded template cache size (`0` disables) |
+| `zero.minimessage.metrics.enabled` | `ZERO_MINIMESSAGE_METRICS_ENABLED` | `true` | Enable anonymous `LongAdder` JIT telemetry |
 
 ## Testing & Verification
 
@@ -254,7 +254,7 @@ Clone the repository and run the tests or benchmarks directly through Gradle:
 # Run the JUnit 6 test suite
 ./gradlew test
 
-# Reproduce the Adventure MiniMessage vs FlectoneMiniMessage CPU and allocation benchmarks
+# Reproduce the Adventure MiniMessage vs ZeroMiniMessage CPU and allocation benchmarks
 ./gradlew benchmark
 ```
 

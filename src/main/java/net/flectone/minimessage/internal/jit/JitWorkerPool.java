@@ -36,7 +36,7 @@ final class JitWorkerPool {
         ThreadFactory factory = runnable -> {
             Thread worker = Thread.ofPlatform()
                     .daemon(true)
-                    .name("flectone-mm-jit")
+                    .name("zero-mm-jit")
                     .unstarted(runnable);
             worker.setUncaughtExceptionHandler((t, e) -> {
                 // Never propagate background JIT errors

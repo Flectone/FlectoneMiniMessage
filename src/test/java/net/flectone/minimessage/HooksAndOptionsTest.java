@@ -47,7 +47,7 @@ class HooksAndOptionsTest {
 
     @Test
     void runCommandClickHandlerTransformsStaticDynamicAndNestedHoverClicks() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage mm = ZeroMiniMessage.builder().build();
         RenderOptions opts = RenderOptions.builder()
                 .runCommandClickHandler(HooksAndOptionsTest::toCustomClick)
                 .build();
@@ -87,7 +87,7 @@ class HooksAndOptionsTest {
                 .ignoreStraySelfClosingTags(true)
                 .build();
 
-        try (FlectoneMiniMessage mm = FlectoneMiniMessage.builder()
+        try (ZeroMiniMessage mm = ZeroMiniMessage.builder()
                 .miniMessage(MiniMessage.builder().tags(TagResolver.empty()).build())
                 .tags(TagResolver.empty())
                 .build()) {
@@ -157,7 +157,7 @@ class HooksAndOptionsTest {
         }
 
         // Custom fallback MiniMessage with non-empty tags (StandardTags.defaults())
-        try (FlectoneMiniMessage mmCustom = FlectoneMiniMessage.builder()
+        try (ZeroMiniMessage mmCustom = ZeroMiniMessage.builder()
                 .miniMessage(MiniMessage.miniMessage())
                 .build()) {
             Component c = mmCustom.deserialize("<mod><click:run_command:'/help'>Btn</click></mod>", modifyingTag, opts);
@@ -178,7 +178,7 @@ class HooksAndOptionsTest {
 
     @Test
     void removeMissingTagsOption() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage mm = ZeroMiniMessage.builder().build();
         Set<String> disabled = Set.of("afk", "stream", "player_head");
 
         RenderOptions removeOpts = RenderOptions.builder()
@@ -196,7 +196,7 @@ class HooksAndOptionsTest {
 
     @Test
     void ignoreStraySelfClosingTagsToggle() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage mm = ZeroMiniMessage.builder().build();
         TagResolver head = TagResolver.resolver("player_head", Tag.selfClosingInserting(Component.text("[H]")));
 
         Component strictStray = mm.deserialize("a<br></br>b<player_head></player_head>c", head, RenderOptions.DEFAULT);
@@ -209,7 +209,7 @@ class HooksAndOptionsTest {
 
     @Test
     void preserveOpenColorTagsRoundTrip() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage mm = ZeroMiniMessage.builder().build();
         RenderOptions preserveOpts = RenderOptions.builder().preserveOpenColorTags(true).build();
 
         String[] openTemplates = {
@@ -252,7 +252,7 @@ class HooksAndOptionsTest {
             }
         };
 
-        FlectoneMiniMessage mm = FlectoneMiniMessage.builder()
+        ZeroMiniMessage mm = ZeroMiniMessage.builder()
                 .templateCache(spyCache)
                 .build();
 
@@ -276,7 +276,7 @@ class HooksAndOptionsTest {
 
     @Test
     void concurrentRenderingAcrossThreadsIsThreadSafe() throws Exception {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.builder()
+        ZeroMiniMessage mm = ZeroMiniMessage.builder()
                 .tags(ALL_STANDARD_BUNDLE)
                 .templateCache(TemplateCache.bounded(128))
                 .build();
@@ -313,7 +313,7 @@ class HooksAndOptionsTest {
 
     @Test
     void plainTextCompiledTemplateReturnsCachedPlainComponent() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage mm = ZeroMiniMessage.builder().build();
         CompiledTemplate plain = mm.compile("Just a plain string without tags");
         assertTrue(plain.isPlain());
         assertTrue(plain.presentTags().isEmpty());
@@ -322,7 +322,7 @@ class HooksAndOptionsTest {
 
     @Test
     void defaultSerializeWorksWithStandardTags() {
-        FlectoneMiniMessage mm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage mm = ZeroMiniMessage.builder().build();
         Component comp = Component.text("Hello", NamedTextColor.RED);
         assertEquals("<red>Hello", mm.serialize(comp));
     }

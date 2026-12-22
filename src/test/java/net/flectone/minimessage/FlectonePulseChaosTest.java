@@ -23,7 +23,7 @@ class FlectonePulseChaosTest {
 
         Field fmmField = FlectonePulseChaosBenchmark.class.getDeclaredField("fmmPulse");
         fmmField.setAccessible(true);
-        FlectoneMiniMessage fmmPulse = (FlectoneMiniMessage) fmmField.get(bench);
+        ZeroMiniMessage fmmPulse = (ZeroMiniMessage) fmmField.get(bench);
 
         Map<String, Runnable> checks = new LinkedHashMap<>();
         checks.put("emptyDefaultChat", () -> assertParity("emptyDefaultChat", bench::adventure_emptyDefaultChat, bench::flectone_emptyDefaultChat));

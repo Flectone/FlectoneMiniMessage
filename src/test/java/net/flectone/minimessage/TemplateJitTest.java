@@ -47,8 +47,8 @@ class TemplateJitTest {
                         + "\n  expected: " + TestSupport.GSON.serialize(expected));
     }
 
-    private static void warmUp(FlectoneMiniMessage fmm, CompiledTemplate template, TagResolver resolver, RenderOptions options) {
-        for (int i = 0; i < FlectoneMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
+    private static void warmUp(ZeroMiniMessage fmm, CompiledTemplate template, TagResolver resolver, RenderOptions options) {
+        for (int i = 0; i < ZeroMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
             fmm.deserialize(template, resolver, options);
         }
         fmm.awaitJitIdle(5000);
@@ -56,7 +56,7 @@ class TemplateJitTest {
 
     @Test
     void staticTemplatesPromoteToTier2AndTrapOnShadowOrHooks() {
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage fmm = ZeroMiniMessage.builder().build();
         MiniMessage adv = MiniMessage.miniMessage();
 
         CompiledTemplate styled = fmm.compile(STYLED_CHAT);
@@ -85,7 +85,7 @@ class TemplateJitTest {
 
         // Legacy pipeline cached + JIT
         RenderOptions legacyOpts = RenderOptions.builder().legacyColors(true).build();
-        for (int i = 0; i < FlectoneMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
+        for (int i = 0; i < ZeroMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
             fmm.deserialize(MIXED_LEGACY, legacyOpts);
         }
         fmm.awaitJitIdle(5000);
@@ -95,7 +95,7 @@ class TemplateJitTest {
 
     @Test
     void dynamicChatTemplateCompilesToTier2AndDeoptimizesToTier1OnThemeShift() {
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage fmm = ZeroMiniMessage.builder().build();
         MiniMessage adv = MiniMessage.miniMessage();
 
         TagResolver blueTheme = TagResolver.builder()
@@ -171,7 +171,7 @@ class TemplateJitTest {
 
     @Test
     void clickArgSpeculationTrapsWhenTagBecomesPreProcess() {
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage fmm = ZeroMiniMessage.builder().build();
         MiniMessage adv = MiniMessage.miniMessage();
         String src = "<click:suggest_command:'/msg <player> '><#A6D8FF><player></click>";
 
@@ -195,7 +195,7 @@ class TemplateJitTest {
 
     @Test
     void tagKindMismatchTrapsCleanlyForStyleAndModifyingTags() {
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage fmm = ZeroMiniMessage.builder().build();
         MiniMessage adv = MiniMessage.miniMessage();
         String src = "<gray>Hello <user> world!";
 
@@ -226,7 +226,7 @@ class TemplateJitTest {
                 .resolver(TagResolver.resolver("upper", (a, c) -> upperTag))
                 .build();
         MiniMessage adv = MiniMessage.builder().tags(modTags).build();
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().tags(modTags).build();
+        ZeroMiniMessage fmm = ZeroMiniMessage.builder().tags(modTags).build();
 
         String src = "<#A6D8FF>Flectone <gray>» <upper>Hello world!</upper>";
         CompiledTemplate template = fmm.compile(src);
@@ -251,7 +251,7 @@ class TemplateJitTest {
 
     @Test
     void injectionResistantCodeGenerationWithAdversarialPayloads() {
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage fmm = ZeroMiniMessage.builder().build();
         MiniMessage adv = MiniMessage.miniMessage();
 
         String[] payloads = {
@@ -271,7 +271,7 @@ class TemplateJitTest {
 
     @Test
     void reentrantContextDeserializeWorksUnderJit() {
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage fmm = ZeroMiniMessage.builder().build();
         MiniMessage adv = MiniMessage.miniMessage();
         String src = "<gray>Prefix: <outer>";
 
@@ -290,8 +290,8 @@ class TemplateJitTest {
 
     @Test
     void sharedCompiledTemplateTrapsAcrossEnginesWithDifferentDefaultTags() {
-        FlectoneMiniMessage standardEngine = FlectoneMiniMessage.builder().build();
-        FlectoneMiniMessage emptyEngine = FlectoneMiniMessage.builder().tags(TagResolver.empty()).build();
+        ZeroMiniMessage standardEngine = ZeroMiniMessage.builder().build();
+        ZeroMiniMessage emptyEngine = ZeroMiniMessage.builder().tags(TagResolver.empty()).build();
         MiniMessage advEmpty = MiniMessage.builder().tags(TagResolver.empty()).build();
 
         CompiledTemplate template = standardEngine.compile(STYLED_CHAT);
@@ -305,7 +305,7 @@ class TemplateJitTest {
 
     @Test
     void concurrentMultiThreadedProfilingCompilationAndTrappingIsSafe() throws Exception {
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage fmm = ZeroMiniMessage.builder().build();
         MiniMessage adv = MiniMessage.miniMessage();
         CompiledTemplate template = fmm.compile(COMPLEX_CHAT);
 
@@ -358,7 +358,7 @@ class TemplateJitTest {
         MiniMessage adv = MiniMessage.miniMessage();
         TagResolver res = Placeholder.unparsed("player", "Tester");
 
-        FlectoneMiniMessage oldEngine = FlectoneMiniMessage.builder().build();
+        ZeroMiniMessage oldEngine = ZeroMiniMessage.builder().build();
         String src1 = "<#11AAFF>ReloadTest1 <player>";
         CompiledTemplate t1 = oldEngine.compile(src1);
         warmUp(oldEngine, t1, res, RenderOptions.DEFAULT);
@@ -372,13 +372,13 @@ class TemplateJitTest {
 
         // Late in-flight renders on closed instance still return exact output without resurrecting the worker!
         String lateSrc = "<#33CCFF>LateRender <player>";
-        for (int i = 0; i < FlectoneMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 10; i++) {
+        for (int i = 0; i < ZeroMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 10; i++) {
             assertExactAdventure(adv, oldEngine.deserialize(lateSrc, res), lateSrc, res);
         }
         assertFalse(oldEngine.isJitWorkerAlive(), "Closed engine must never resurrect its worker thread");
 
         // Fresh replacement instance (IoC reload) works independently with its own worker & caches
-        try (FlectoneMiniMessage newEngine = FlectoneMiniMessage.builder().build()) {
+        try (ZeroMiniMessage newEngine = ZeroMiniMessage.builder().build()) {
             String src2 = "<#22BBFF>ReloadTest2 <player>";
             CompiledTemplate t2 = newEngine.compile(src2);
             warmUp(newEngine, t2, res, RenderOptions.DEFAULT);
@@ -392,7 +392,7 @@ class TemplateJitTest {
     @Test
     void concurrentCloseVsEnqueueAndAwaitIdleNeverLeaksWorkerOrHangs() throws Exception {
         TagResolver res = Placeholder.unparsed("player", "Stress");
-        FlectoneMiniMessageProperties fastProps = FlectoneMiniMessageProperties.builder()
+        ZeroMiniMessageProperties fastProps = ZeroMiniMessageProperties.builder()
                 .jitProfileStartThreshold(1)
                 .jitCompileThreshold(2)
                 .build();
@@ -400,7 +400,7 @@ class TemplateJitTest {
         ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
             for (int round = 0; round < 20; round++) {
-                FlectoneMiniMessage engine = FlectoneMiniMessage.builder().properties(fastProps).build();
+                ZeroMiniMessage engine = ZeroMiniMessage.builder().properties(fastProps).build();
                 String src = "<#55CCFF>StressRound" + round + " <player>";
                 CompiledTemplate template = engine.compile(src);
 
@@ -445,12 +445,12 @@ class TemplateJitTest {
         TagResolver res = Placeholder.unparsed("player", "Alex");
         String src = "<#A6D8FF>Hello <player>";
 
-        FlectoneMiniMessageProperties fastProps = FlectoneMiniMessageProperties.builder()
+        ZeroMiniMessageProperties fastProps = ZeroMiniMessageProperties.builder()
                 .jitProfileStartThreshold(1)
                 .jitCompileThreshold(4)
                 .build();
 
-        FlectoneMiniMessage engine1 = FlectoneMiniMessage.builder().properties(fastProps).build();
+        ZeroMiniMessage engine1 = ZeroMiniMessage.builder().properties(fastProps).build();
         CompiledTemplate shared = engine1.compile(src);
         for (int i = 0; i < 8; i++) {
             assertExactAdventure(adv, engine1.deserialize(shared, res, RenderOptions.DEFAULT), src, res);
@@ -462,7 +462,7 @@ class TemplateJitTest {
 
         // Simulate reload: close engine1, pass the exact same CompiledTemplate to fresh engine2
         engine1.close();
-        try (FlectoneMiniMessage engine2 = FlectoneMiniMessage.builder().properties(fastProps).build()) {
+        try (ZeroMiniMessage engine2 = ZeroMiniMessage.builder().properties(fastProps).build()) {
             assertNull(engine2.profileOf(shared), "New engine must not inherit old engine's TemplateProfile");
             assertNull(engine2.jitRunnerOf(shared), "New engine must not inherit old engine's JitRunner");
 

@@ -1,7 +1,7 @@
 package net.flectone.minimessage.internal.jit;
 
 import net.flectone.minimessage.CompiledTemplate;
-import net.flectone.minimessage.FlectoneMiniMessageProperties;
+import net.flectone.minimessage.ZeroMiniMessageProperties;
 import net.flectone.minimessage.internal.jit.BytecodeBackend.CompileResult;
 import net.flectone.minimessage.internal.jit.JitCompilationPipeline.DynamicPlan;
 import net.flectone.minimessage.internal.template.TemplateAst;
@@ -21,19 +21,19 @@ final class JitCompilationService {
 
     private static final AtomicLong CLASS_SEQ = new AtomicLong(1);
 
-    private final FlectoneMiniMessageProperties properties;
+    private final ZeroMiniMessageProperties properties;
     private final @Nullable JitMetricsCollector metrics;
     private final HiddenClassTracker classTracker = new HiddenClassTracker();
     private final JitWorkerPool workerPool;
     private final BytecodeBackend bytecodeBackend;
     private final HiddenClassLoader classLoader;
 
-    JitCompilationService(@NonNull FlectoneMiniMessageProperties properties,
+    JitCompilationService(@NonNull ZeroMiniMessageProperties properties,
                           @Nullable JitMetricsCollector metrics) {
         this(properties, metrics, new JaninoBytecodeCompiler(), new HiddenClassLoader());
     }
 
-    JitCompilationService(@NonNull FlectoneMiniMessageProperties properties,
+    JitCompilationService(@NonNull ZeroMiniMessageProperties properties,
                           @Nullable JitMetricsCollector metrics,
                           @NonNull BytecodeBackend bytecodeBackend,
                           @NonNull HiddenClassLoader classLoader) {

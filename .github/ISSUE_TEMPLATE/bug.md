@@ -1,6 +1,6 @@
 ---
 name: Bug Report
-about: Report a bug or parity mismatch in FlectoneMiniMessage
+about: Report a bug or parity mismatch in ZeroMiniMessage
 title: '[BUG] '
 labels: bug
 assignees: ''
@@ -14,7 +14,7 @@ assignees: ''
 <!-- Minimal MiniMessage / legacy string and resolvers that reproduce the issue -->
 
 ## Expected vs Actual Output
-<!-- What Adventure MiniMessage produces vs what FlectoneMiniMessage produces -->
+<!-- What Adventure MiniMessage produces vs what ZeroMiniMessage produces -->
 
 ## Environment
-<!-- Example: Java 21, Adventure 5.2.0, FlectoneMiniMessage 1.0.0 -->
+<!-- Example: Java 21, Adventure 5.2.0, ZeroMiniMessage 1.1.0 -->

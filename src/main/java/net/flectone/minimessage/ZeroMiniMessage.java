@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * hidden classes.</p>
  */
 @Accessors(fluent = true)
-public final class FlectoneMiniMessage implements AutoCloseable {
+public final class ZeroMiniMessage implements AutoCloseable {
 
     @Getter(AccessLevel.PACKAGE)
     private final @NonNull MiniMessage fallbackMiniMessage;
@@ -53,12 +53,12 @@ public final class FlectoneMiniMessage implements AutoCloseable {
     private final @NonNull LegacyColorConverter legacyConverter;
     private final RenderOptions defaultOptions;
     /**
-     * Returns the immutable {@link FlectoneMiniMessageProperties} bound to this instance.
+     * Returns the immutable {@link ZeroMiniMessageProperties} bound to this instance.
      *
      * @return instance configuration properties
      */
     @Getter
-    private final @NonNull FlectoneMiniMessageProperties properties;
+    private final @NonNull ZeroMiniMessageProperties properties;
     private final boolean jitEnabled;
     private final AtomicReference<EngineLifecycle> lifecycle;
     private final TemplateCompiler closedFallbackCompiler;
@@ -68,13 +68,13 @@ public final class FlectoneMiniMessage implements AutoCloseable {
     private final @NonNull EngineJitHost jitHost;
 
     @Builder
-    private FlectoneMiniMessage(@Nullable MiniMessage miniMessage,
+    private ZeroMiniMessage(@Nullable MiniMessage miniMessage,
                                 @Nullable TagResolver tags,
                                 @Nullable LegacyColorConverter legacyConverter,
                                 @Nullable TemplateCache templateCache,
                                 @Nullable RenderOptions defaultOptions,
-                                @Nullable FlectoneMiniMessageProperties properties) {
-        this.properties = properties != null ? properties : FlectoneMiniMessageProperties.fromEnvironment();
+                                @Nullable ZeroMiniMessageProperties properties) {
+        this.properties = properties != null ? properties : ZeroMiniMessageProperties.fromEnvironment();
         this.jitEnabled = this.properties.jitEnabled();
         this.defaultTags = tags != null ? tags : StandardTags.defaults();
         this.defaultFastMask = StandardTagIndex.fastStandardTagsMask(this.defaultTags);

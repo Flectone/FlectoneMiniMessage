@@ -13,7 +13,7 @@ import java.util.function.Function;
 
 /**
  * Narrow bridge interface exposing engine capabilities to JIT-compiled runners and the
- * background compilation pipeline without leaking internal methods on {@code FlectoneMiniMessage}.
+ * background compilation pipeline without leaking internal methods on {@code ZeroMiniMessage}.
  *
  * <p>In production there is a single concrete implementation ({@code EngineJitHost}), enabling
  * HotSpot C2 CHA devirtualization and inlining on the hot path.</p>

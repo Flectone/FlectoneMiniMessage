@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 /**
  * Pure helpers over {@link RenderOptions}, {@link TagResolver} composition, and stray-close policy
- * shared across {@code FlectoneMiniMessage}, Tier 0 rendering, and JIT runtime.
+ * shared across {@code ZeroMiniMessage}, Tier 0 rendering, and JIT runtime.
  *
  * <p>Internal API — not part of the public contract.</p>
  */

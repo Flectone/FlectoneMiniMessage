@@ -15,7 +15,7 @@ final class TemplateCompiler {
     private final int maxHoverCompileDepth;
     private final @Nullable BoundedCache<String, TextColor> colorCache;
 
-    TemplateCompiler(@NonNull FlectoneMiniMessageProperties props) {
+    TemplateCompiler(@NonNull ZeroMiniMessageProperties props) {
         this.maxHoverCompileDepth = props.maxHoverCompileDepth();
         int maxColorCacheSize = props.colorCacheSize();
         this.colorCache = maxColorCacheSize > 0 ? new BoundedCache<>(maxColorCacheSize, 64) : null;

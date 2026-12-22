@@ -89,7 +89,7 @@ def render_chart(
     bar_h = 0.34
 
     ax.barh(y - bar_h / 2, adv_vals, height=bar_h, label="Adventure MiniMessage 5.2.0", color=adv_color, zorder=3)
-    ax.barh(y + bar_h / 2, fmm_vals, height=bar_h, label="FlectoneMiniMessage", color=fmm_color, zorder=3)
+    ax.barh(y + bar_h / 2, fmm_vals, height=bar_h, label="ZeroMiniMessage", color=fmm_color, zorder=3)
 
     ax.invert_yaxis()
     ax.set_yticks(y)

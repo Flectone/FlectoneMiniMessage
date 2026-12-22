@@ -1,7 +1,7 @@
 package net.flectone.minimessage.benchmark;
 
 import net.flectone.minimessage.CompiledTemplate;
-import net.flectone.minimessage.FlectoneMiniMessage;
+import net.flectone.minimessage.ZeroMiniMessage;
 import net.flectone.minimessage.RenderOptions;
 import net.flectone.minimessage.tag.CachingTagResolver;
 import net.flectone.minimessage.tag.LazyTagResolver;
@@ -133,7 +133,7 @@ public class FlectonePulseWorkloadBenchmark {
     );
 
     private MiniMessage adventure;
-    private FlectoneMiniMessage fmm;
+    private ZeroMiniMessage fmm;
 
     private RenderOptions removeDisabledOpts;
     private RenderOptions customClickRemoveDisabledOpts;
@@ -176,7 +176,7 @@ public class FlectonePulseWorkloadBenchmark {
     @Setup
     public void setup() {
         adventure = MiniMessage.miniMessage();
-        fmm = FlectoneMiniMessage.builder().build();
+        fmm = ZeroMiniMessage.builder().build();
 
         removeDisabledOpts = RenderOptions.builder()
                 .ignoreStraySelfClosingTags(true)
@@ -562,7 +562,7 @@ public class FlectonePulseWorkloadBenchmark {
                 Runtime.getRuntime().availableProcessors());
 
         String header = String.format("| %-40s | %17s | %18s | %9s | %16s | %17s | %11s |",
-                "Scenario", "Adventure (ns/op)", "FlectoneMM (ns/op)", "CPU Diff", "Adventure (B/op)", "FlectoneMM (B/op)", "Memory Diff");
+                "Scenario", "Adventure (ns/op)", "ZeroMM (ns/op)", "CPU Diff", "Adventure (B/op)", "ZeroMM (B/op)", "Memory Diff");
         String divider = String.format("| %-40s | %17s | %18s | %9s | %16s | %17s | %11s |",
                 "-".repeat(40), "-".repeat(16) + ":", "-".repeat(17) + ":", "-".repeat(8) + ":",
                 "-".repeat(15) + ":", "-".repeat(16) + ":", "-".repeat(10) + ":");

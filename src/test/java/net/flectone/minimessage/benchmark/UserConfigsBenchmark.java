@@ -1,6 +1,6 @@
 package net.flectone.minimessage.benchmark;
 
-import net.flectone.minimessage.FlectoneMiniMessage;
+import net.flectone.minimessage.ZeroMiniMessage;
 import net.flectone.minimessage.RenderOptions;
 import net.flectone.minimessage.converter.LegacyColorConverter;
 import net.flectone.minimessage.tag.CachingTagResolver;
@@ -126,7 +126,7 @@ public class UserConfigsBenchmark {
     private static final Tag EMPTY_TAG = Tag.selfClosingInserting(Component.empty());
 
     private MiniMessage advEmpty;
-    private FlectoneMiniMessage fmmPulse;
+    private ZeroMiniMessage fmmPulse;
 
     private RenderOptions removeDisabledOpts;
     private RenderOptions legacyRemoveDisabledOpts;
@@ -147,7 +147,7 @@ public class UserConfigsBenchmark {
     @Setup
     public void setup() {
         advEmpty = MiniMessage.builder().tags(TagResolver.empty()).build();
-        fmmPulse = FlectoneMiniMessage.builder().tags(TagResolver.empty()).build();
+        fmmPulse = ZeroMiniMessage.builder().tags(TagResolver.empty()).build();
 
         TagResolver javaStandard = StandardTagIndex.bundle(
                 StandardTags.hoverEvent(), StandardTags.clickEvent(), StandardTags.color(),
@@ -451,7 +451,7 @@ public class UserConfigsBenchmark {
                 Runtime.getRuntime().availableProcessors());
 
         String header = String.format("| %-43s | %17s | %18s | %9s | %16s | %17s | %11s |",
-                "Scenario", "Adventure (ns/op)", "FlectoneMM (ns/op)", "CPU Diff", "Adventure (B/op)", "FlectoneMM (B/op)", "Memory Diff");
+                "Scenario", "Adventure (ns/op)", "ZeroMM (ns/op)", "CPU Diff", "Adventure (B/op)", "ZeroMM (B/op)", "Memory Diff");
         String divider = String.format("| %-43s | %17s | %18s | %9s | %16s | %17s | %11s |",
                 "-".repeat(43), "-".repeat(16) + ":", "-".repeat(17) + ":", "-".repeat(8) + ":",
                 "-".repeat(15) + ":", "-".repeat(16) + ":", "-".repeat(10) + ":");

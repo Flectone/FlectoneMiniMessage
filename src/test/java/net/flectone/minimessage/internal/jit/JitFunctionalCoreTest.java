@@ -1,7 +1,7 @@
 package net.flectone.minimessage.internal.jit;
 
 import net.flectone.minimessage.CompiledTemplate;
-import net.flectone.minimessage.FlectoneMiniMessage;
+import net.flectone.minimessage.ZeroMiniMessage;
 import net.flectone.minimessage.RenderOptions;
 import net.flectone.minimessage.internal.jit.ExecutionTransitions.ClaimOutcome;
 import net.flectone.minimessage.internal.jit.ExecutionTransitions.TransitionResult;
@@ -148,7 +148,7 @@ class JitFunctionalCoreTest {
 
     @Test
     void staleEpochCompileNeverOverwritesFallbackDirect() {
-        try (FlectoneMiniMessage engine = FlectoneMiniMessage.builder().build()) {
+        try (ZeroMiniMessage engine = ZeroMiniMessage.builder().build()) {
             CompiledTemplate ct = engine.compile("<#FFAA00>Hello <player>");
             TemplateAst ast = TemplateParser.parse("<#FFAA00>Hello <player>", 4, TemplateParser::parseColorValue);
             TemplateProfile profile = new TemplateProfile(ast);
@@ -255,7 +255,7 @@ class JitFunctionalCoreTest {
                 assertInstanceOf(LoweringResult.Rejected.class, wrapRes).reason());
 
         // Relocation-safe package & zero literal injection
-        try (FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().build()) {
+        try (ZeroMiniMessage fmm = ZeroMiniMessage.builder().build()) {
             CompiledTemplate ct = fmm.compile("<red>Hi");
             TemplateProfile prof = new TemplateProfile(ast);
             GeneratedSource dynSrc = DynamicRunnerEmitter.emit("TestDyn$1", folded, guardPlan, JitTier.TIER2_SPECULATIVE, ct, prof);

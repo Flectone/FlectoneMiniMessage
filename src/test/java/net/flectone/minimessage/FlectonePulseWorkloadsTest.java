@@ -22,7 +22,7 @@ class FlectonePulseWorkloadsTest {
 
         Field fmmField = FlectonePulseWorkloadBenchmark.class.getDeclaredField("fmm");
         fmmField.setAccessible(true);
-        FlectoneMiniMessage fmm = (FlectoneMiniMessage) fmmField.get(bench);
+        ZeroMiniMessage fmm = (ZeroMiniMessage) fmmField.get(bench);
 
         // Verify parity across warm-up + post-JIT steady-state + traps
         Map<String, Runnable> parityChecks = new LinkedHashMap<>();

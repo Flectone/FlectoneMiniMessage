@@ -29,7 +29,7 @@ class UserConfigsTest {
 
         Field fmmField = UserConfigsBenchmark.class.getDeclaredField("fmmPulse");
         fmmField.setAccessible(true);
-        FlectoneMiniMessage fmmPulse = (FlectoneMiniMessage) fmmField.get(bench);
+        ZeroMiniMessage fmmPulse = (ZeroMiniMessage) fmmField.get(bench);
 
         Map<String, Runnable> checks = new LinkedHashMap<>();
         checks.put("doubleAngleChat", () -> assertParity("doubleAngleChat", bench::adventure_doubleAngleChat, bench::flectone_doubleAngleChat));
@@ -100,7 +100,7 @@ class UserConfigsTest {
 
     @Test
     void unquotedNestedPreProcessEdgeCasesAndFallbackDirectTrapping() {
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().tags(TagResolver.empty()).build();
+        ZeroMiniMessage fmm = ZeroMiniMessage.builder().tags(TagResolver.empty()).build();
         MiniMessage adv = MiniMessage.builder().tags(TagResolver.empty()).build();
 
         TagResolver base = TestSupport.ALL_STANDARD_BUNDLE;
@@ -148,7 +148,7 @@ class UserConfigsTest {
         });
         String langTmpl = "<hover:show_text:'<lang:<name>>'><lang:<name>></hover>";
         CompiledTemplate ctLang = fmm.compile(langTmpl);
-        for (int i = 0; i < FlectoneMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
+        for (int i = 0; i < ZeroMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
             assertParity("lang hot", () -> adv.deserialize(langTmpl, ppName), () -> fmm.deserialize(ctLang, ppName, RenderOptions.DEFAULT));
         }
         fmm.awaitJitIdle(5000);

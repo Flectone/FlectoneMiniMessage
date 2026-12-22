@@ -21,7 +21,7 @@ import org.jspecify.annotations.Nullable;
  */
 public final class AdventureContextBridge {
 
-    private static final String CONTEXT_TAG = "__flectone_minimessage_context__";
+    private static final String CONTEXT_TAG = "__zero_minimessage_context__";
     private static final ThreadLocal<Object[]> RESOLVER_SLOT = ThreadLocal.withInitial(() -> new Object[2]);
 
     private AdventureContextBridge() {

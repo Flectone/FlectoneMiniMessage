@@ -16,32 +16,32 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class FlectoneMiniMessagePropertiesTest {
+class ZeroMiniMessagePropertiesTest {
 
     @Test
     void systemPropertiesAndEnvOverridesWithPrecedenceAndDefensiveParsing() {
-        assertFalse(FlectoneMiniMessageProperties.PROPERTY_PREFIX.startsWith("net."),
+        assertFalse(ZeroMiniMessageProperties.PROPERTY_PREFIX.startsWith("net."),
                 "Property prefix must omit 'net.' to remain ShadowJar relocation-safe");
-        assertEquals("FLECTONE_MINIMESSAGE_JIT_ENABLED",
-                FlectoneMiniMessageProperties.toEnvKey(FlectoneMiniMessageProperties.PROP_JIT_ENABLED));
-        assertEquals("FLECTONE_MINIMESSAGE_JIT_COMPILE_THRESHOLD",
-                FlectoneMiniMessageProperties.toEnvKey(FlectoneMiniMessageProperties.PROP_JIT_COMPILE_THRESHOLD));
+        assertEquals("ZERO_MINIMESSAGE_JIT_ENABLED",
+                ZeroMiniMessageProperties.toEnvKey(ZeroMiniMessageProperties.PROP_JIT_ENABLED));
+        assertEquals("ZERO_MINIMESSAGE_JIT_COMPILE_THRESHOLD",
+                ZeroMiniMessageProperties.toEnvKey(ZeroMiniMessageProperties.PROP_JIT_COMPILE_THRESHOLD));
 
         Map<String, String> env = Map.of(
-                "FLECTONE_MINIMESSAGE_JIT_ENABLED", "false",
-                "FLECTONE_MINIMESSAGE_METRICS_ENABLED", "0",
-                "FLECTONE_MINIMESSAGE_JIT_COMPILE_THRESHOLD", "12",
-                "FLECTONE_MINIMESSAGE_CACHE_LEGACY_SIZE", "0",
-                "FLECTONE_MINIMESSAGE_JIT_MAX_OPS", "not-a-number",
-                "FLECTONE_MINIMESSAGE_JIT_MAX_CLASSFILE_BYTES", "50" // below min 1024 -> fallback
+                "ZERO_MINIMESSAGE_JIT_ENABLED", "false",
+                "ZERO_MINIMESSAGE_METRICS_ENABLED", "0",
+                "ZERO_MINIMESSAGE_JIT_COMPILE_THRESHOLD", "12",
+                "ZERO_MINIMESSAGE_CACHE_LEGACY_SIZE", "0",
+                "ZERO_MINIMESSAGE_JIT_MAX_OPS", "not-a-number",
+                "ZERO_MINIMESSAGE_JIT_MAX_CLASSFILE_BYTES", "50" // below min 1024 -> fallback
         );
         Map<String, String> sysProps = Map.of(
-                FlectoneMiniMessageProperties.PROP_JIT_ENABLED, "true", // overrides env=false
-                FlectoneMiniMessageProperties.PROP_JIT_SPECULATIVE, "false",
-                FlectoneMiniMessageProperties.PROP_JIT_WORKER_IDLE_TIMEOUT_SECONDS, "15"
+                ZeroMiniMessageProperties.PROP_JIT_ENABLED, "true", // overrides env=false
+                ZeroMiniMessageProperties.PROP_JIT_SPECULATIVE, "false",
+                ZeroMiniMessageProperties.PROP_JIT_WORKER_IDLE_TIMEOUT_SECONDS, "15"
         );
 
-        FlectoneMiniMessageProperties resolved = FlectoneMiniMessageProperties.DEFAULTS
+        ZeroMiniMessageProperties resolved = ZeroMiniMessageProperties.DEFAULTS
                 .withOverrides(sysProps::get, env::get);
 
         assertTrue(resolved.jitEnabled(), "System property should override env var");
@@ -50,18 +50,18 @@ class FlectoneMiniMessagePropertiesTest {
         assertEquals(12, resolved.jitCompileThreshold());
         assertEquals(0, resolved.legacyCacheSize());
         assertEquals(15L, resolved.jitWorkerIdleTimeoutSeconds());
-        assertEquals(FlectoneMiniMessageProperties.DEFAULTS.jitMaxOps(), resolved.jitMaxOps(), "Invalid int must fall back");
-        assertEquals(FlectoneMiniMessageProperties.DEFAULTS.jitMaxClassfileBytes(), resolved.jitMaxClassfileBytes(), "Below-min must fall back");
+        assertEquals(ZeroMiniMessageProperties.DEFAULTS.jitMaxOps(), resolved.jitMaxOps(), "Invalid int must fall back");
+        assertEquals(ZeroMiniMessageProperties.DEFAULTS.jitMaxClassfileBytes(), resolved.jitMaxClassfileBytes(), "Below-min must fall back");
     }
 
     @Test
     void jitDisabledPreventsProfilingCompilationAndWorkerCreation() {
-        FlectoneMiniMessageProperties noJit = FlectoneMiniMessageProperties.builder()
+        ZeroMiniMessageProperties noJit = ZeroMiniMessageProperties.builder()
                 .jitEnabled(false)
                 .build();
         MiniMessage adv = MiniMessage.miniMessage();
 
-        try (FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().properties(noJit).build()) {
+        try (ZeroMiniMessage fmm = ZeroMiniMessage.builder().properties(noJit).build()) {
             String src = "<#A6D8FF>Hello <player>!";
             TagResolver res = Placeholder.unparsed("player", "Alex");
             CompiledTemplate ct = fmm.compile(src);
@@ -83,13 +83,13 @@ class FlectoneMiniMessagePropertiesTest {
 
     @Test
     void speculativeDisabledCompilesDirectlyToConservativeTier1() {
-        FlectoneMiniMessageProperties conservativeOnly = FlectoneMiniMessageProperties.builder()
+        ZeroMiniMessageProperties conservativeOnly = ZeroMiniMessageProperties.builder()
                 .jitSpeculative(false)
                 .jitProfileStartThreshold(1)
                 .jitCompileThreshold(4)
                 .build();
 
-        try (FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().properties(conservativeOnly).build()) {
+        try (ZeroMiniMessage fmm = ZeroMiniMessage.builder().properties(conservativeOnly).build()) {
             String src = "<fcolor:1>Hello <player>";
             TagResolver res = TagResolver.builder()
                     .resolver(TagResolver.resolver("fcolor", (a, c) -> Tag.preProcessParsed("<#A6D8FF>")))
@@ -108,13 +108,13 @@ class FlectoneMiniMessagePropertiesTest {
 
     @Test
     void metricsDisabledRecordsZeroCounters() {
-        FlectoneMiniMessageProperties noMetrics = FlectoneMiniMessageProperties.builder()
+        ZeroMiniMessageProperties noMetrics = ZeroMiniMessageProperties.builder()
                 .metricsEnabled(false)
                 .jitProfileStartThreshold(1)
                 .jitCompileThreshold(3)
                 .build();
 
-        try (FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().properties(noMetrics).build()) {
+        try (ZeroMiniMessage fmm = ZeroMiniMessage.builder().properties(noMetrics).build()) {
             fmm.deserialize("plain text");
             CompiledTemplate ct = fmm.compile("<#00FF88>Styled!");
             for (int i = 0; i < 10; i++) {
@@ -135,11 +135,11 @@ class FlectoneMiniMessagePropertiesTest {
 
     @Test
     void iocReloadPatternClosesOldInstanceAndBuildsFreshReplacement() {
-        FlectoneMiniMessageProperties v1Props = FlectoneMiniMessageProperties.builder()
+        ZeroMiniMessageProperties v1Props = ZeroMiniMessageProperties.builder()
                 .jitProfileStartThreshold(1)
                 .jitCompileThreshold(3)
                 .build();
-        FlectoneMiniMessage v1 = FlectoneMiniMessage.builder().properties(v1Props).build();
+        ZeroMiniMessage v1 = ZeroMiniMessage.builder().properties(v1Props).build();
         CompiledTemplate ct1 = v1.compile("<#FFAA00>V1!");
         for (int i = 0; i < 5; i++) {
             v1.deserialize(ct1, TagResolver.empty(), RenderOptions.DEFAULT);
@@ -155,11 +155,11 @@ class FlectoneMiniMessagePropertiesTest {
         assertFalse(v1.isJitWorkerAlive());
         assertEquals(0, v1.metricsSnapshot().jit().activeClasses());
 
-        FlectoneMiniMessageProperties v2Props = v1Props.toBuilder()
+        ZeroMiniMessageProperties v2Props = v1Props.toBuilder()
                 .jitEnabled(false)
                 .metricsEnabled(false)
                 .build();
-        try (FlectoneMiniMessage v2 = FlectoneMiniMessage.builder().properties(v2Props).build()) {
+        try (ZeroMiniMessage v2 = ZeroMiniMessage.builder().properties(v2Props).build()) {
             CompiledTemplate ct2 = v2.compile("<#FFAA00>V2!");
             for (int i = 0; i < 10; i++) {
                 v2.deserialize(ct2, TagResolver.empty(), RenderOptions.DEFAULT);

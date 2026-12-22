@@ -1,7 +1,7 @@
 package net.flectone.minimessage.internal.jit;
 
 import net.flectone.minimessage.CompiledTemplate;
-import net.flectone.minimessage.FlectoneMiniMessageProperties;
+import net.flectone.minimessage.ZeroMiniMessageProperties;
 import net.flectone.minimessage.RenderOptions;
 import net.flectone.minimessage.internal.template.FallbackTriggerKind;
 import net.flectone.minimessage.internal.template.RenderOptionSupport;
@@ -22,11 +22,11 @@ import org.jspecify.annotations.Nullable;
  */
 public final class JitEngine {
 
-    private final FlectoneMiniMessageProperties properties;
+    private final ZeroMiniMessageProperties properties;
     private final @Nullable JitMetricsCollector metrics;
     private final JitCompilationService compilationService;
 
-    public JitEngine(@NonNull FlectoneMiniMessageProperties properties,
+    public JitEngine(@NonNull ZeroMiniMessageProperties properties,
                      @Nullable JitMetricsCollector metrics) {
         this.properties = properties;
         this.metrics = metrics;

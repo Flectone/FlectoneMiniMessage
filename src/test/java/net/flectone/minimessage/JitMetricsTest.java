@@ -19,9 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JitMetricsTest {
 
-    private static void warmAndAwait(FlectoneMiniMessage fmm, String source, TagResolver resolver, RenderOptions options) {
+    private static void warmAndAwait(ZeroMiniMessage fmm, String source, TagResolver resolver, RenderOptions options) {
         CompiledTemplate ct = fmm.compile(source);
-        for (int i = 0; i < FlectoneMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
+        for (int i = 0; i < ZeroMiniMessageProperties.DEFAULTS.jitCompileThreshold() + 5; i++) {
             fmm.deserialize(ct, resolver, options);
         }
         fmm.awaitJitIdle(5000);
@@ -32,7 +32,7 @@ class JitMetricsTest {
 
     @Test
     void collectsRenderTiersCompilesTrapsDeoptsFallbacksAndSupportsDeltaDrain() {
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().tags(TagResolver.empty()).build();
+        ZeroMiniMessage fmm = ZeroMiniMessage.builder().tags(TagResolver.empty()).build();
         TagResolver std = TestSupport.ALL_STANDARD_BUNDLE;
 
         // 1. Plain renders
@@ -152,7 +152,7 @@ class JitMetricsTest {
         Modifying secretMod = (cur, depth) -> cur instanceof TextComponent tc
                 ? tc.content(tc.content().toUpperCase(Locale.ROOT))
                 : cur;
-        FlectoneMiniMessage fmm = FlectoneMiniMessage.builder().tags(TagResolver.empty()).build();
+        ZeroMiniMessage fmm = ZeroMiniMessage.builder().tags(TagResolver.empty()).build();
 
         String secretLiteral = "TOP_SECRET_PASSWORD_987654";
         String secretTagName = "super_private_clan_plugin_tag";
