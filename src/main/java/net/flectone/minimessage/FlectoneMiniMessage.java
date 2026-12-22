@@ -529,7 +529,7 @@ public final class FlectoneMiniMessage implements AutoCloseable {
     }
 
     private @NonNull Component fallbackDeserialize(@NonNull String source, @NonNull TagResolver resolver, @NonNull RenderOptions options) {
-        TagResolver effective = RenderOptionSupport.withMissingTagFallback(resolver, options);
+        TagResolver effective = RenderOptionSupport.withFallbackOptions(resolver, fallbackMiniMessage.tags(), options);
         return fallbackMiniMessage.deserialize(source, effective);
     }
 

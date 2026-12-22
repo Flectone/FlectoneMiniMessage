@@ -2,15 +2,22 @@ package net.flectone.minimessage.internal.template;
 
 import net.flectone.minimessage.RenderOptions;
 import net.flectone.minimessage.tag.LazyTagResolver;
+import net.flectone.minimessage.tag.StandardTag;
+import net.flectone.minimessage.tag.StandardTagIndex;
+import net.kyori.adventure.key.InvalidKeyException;
+import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.minimessage.Context;
+import net.kyori.adventure.text.minimessage.ParsingException;
 import net.kyori.adventure.text.minimessage.tag.Inserting;
 import net.kyori.adventure.text.minimessage.tag.ParserDirective;
 import net.kyori.adventure.text.minimessage.tag.Tag;
 import net.kyori.adventure.text.minimessage.tag.resolver.ArgumentQueue;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
+import net.kyori.adventure.text.minimessage.tag.standard.StandardTags;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /**
@@ -46,14 +53,51 @@ public final class RenderOptionSupport {
         return LazyTagResolver.append(base, extra);
     }
 
-    public static @NonNull TagResolver withMissingTagFallback(@NonNull TagResolver base,
-                                                              @NonNull RenderOptions options) {
+    public static @NonNull TagResolver withFallbackOptions(@NonNull TagResolver base,
+                                                           @NonNull TagResolver fallbackBaseTags,
+                                                           @NonNull RenderOptions options) {
         Predicate<String> missingPredicate = options.missingTagPredicate();
-        if (missingPredicate == null) {
+        Function<String, ClickEvent<?>> runHandler = options.runCommandClickHandler();
+        boolean overrideClick = runHandler != null
+                && StandardTagIndex.isStandardOwner(fallbackBaseTags, base, "click", StandardTag.CLICK);
+
+        if (missingPredicate == null && !overrideClick) {
             return base;
         }
-        Tag replacement = options.missingTagReplacement();
-        return LazyTagResolver.append(base, new MissingTagFallbackResolver(base, missingPredicate, replacement));
+        if (!overrideClick || fallbackBaseTags == TagResolver.empty()) {
+            return new FallbackTagResolver(
+                    base,
+                    missingPredicate,
+                    options.missingTagReplacement(),
+                    overrideClick ? runHandler : null);
+        }
+
+        TagResolver effective = missingPredicate != null
+                ? new FallbackTagResolver(base, missingPredicate, options.missingTagReplacement(), null)
+                : base;
+        TagResolver clickOverride = TagResolver.resolver("click", (arguments, ctx) ->
+                resolveRunCommandClick(arguments, ctx, runHandler, StandardTags.clickEvent()));
+        return TagResolver.resolver(effective, clickOverride);
+    }
+
+    private static @Nullable Tag resolveRunCommandClick(@NonNull ArgumentQueue arguments,
+                                                        @NonNull Context ctx,
+                                                        @NonNull Function<String, ClickEvent<?>> runCommandHandler,
+                                                        @NonNull TagResolver fallbackClickResolver) throws ParsingException {
+        if (arguments.hasNext()) {
+            String action = arguments.pop().lowerValue();
+            if ("run_command".equals(action) && arguments.hasNext()) {
+                String command = arguments.pop().value();
+                try {
+                    ClickEvent<?> event = runCommandHandler.apply(command);
+                    return event != null ? Tag.styling(event) : null;
+                } catch (IllegalArgumentException | InvalidKeyException ignored) {
+                    return null;
+                }
+            }
+            arguments.reset();
+        }
+        return fallbackClickResolver.resolve("click", arguments, ctx);
     }
 
     /**
@@ -85,31 +129,48 @@ public final class RenderOptionSupport {
                 && !inserting.allowsChildren();
     }
 
-    private static final class MissingTagFallbackResolver implements TagResolver {
+    private static final class FallbackTagResolver implements TagResolver {
 
-        private final TagResolver existing;
-        private final Predicate<String> missingPredicate;
+        private final TagResolver delegate;
+        private final @Nullable Predicate<String> missingPredicate;
         private final Tag replacement;
+        private final @Nullable Function<String, ClickEvent<?>> runCommandHandler;
 
-        private MissingTagFallbackResolver(@NonNull TagResolver existing,
-                                           @NonNull Predicate<String> missingPredicate,
-                                           @NonNull Tag replacement) {
-            this.existing = existing;
+        private FallbackTagResolver(@NonNull TagResolver delegate,
+                                    @Nullable Predicate<String> missingPredicate,
+                                    @NonNull Tag replacement,
+                                    @Nullable Function<String, ClickEvent<?>> runCommandHandler) {
+            this.delegate = delegate;
             this.missingPredicate = missingPredicate;
             this.replacement = replacement;
+            this.runCommandHandler = runCommandHandler;
         }
 
         @Override
-        public @Nullable Tag resolve(@NonNull String name, @NonNull ArgumentQueue arguments, @NonNull Context ctx) {
-            if (!missingPredicate.test(name) || existing.has(name)) {
-                return null;
+        public @Nullable Tag resolve(@NonNull String name, @NonNull ArgumentQueue arguments, @NonNull Context ctx) throws ParsingException {
+            if (runCommandHandler != null && "click".equals(name)) {
+                return resolveRunCommandClick(arguments, ctx, runCommandHandler, delegate);
             }
-            return replacement;
+            if (delegate.has(name)) {
+                try {
+                    return delegate.resolve(name, arguments, ctx);
+                } catch (ParsingException e) {
+                    arguments.reset();
+                    throw e;
+                } catch (Exception e) {
+                    arguments.reset();
+                    throw ctx.newException("Exception thrown while parsing <" + name + ">", e, arguments);
+                }
+            }
+            if (missingPredicate != null && missingPredicate.test(name)) {
+                return replacement;
+            }
+            return null;
         }
 
         @Override
         public boolean has(@NonNull String name) {
-            return missingPredicate.test(name);
+            return delegate.has(name) || (missingPredicate != null && missingPredicate.test(name));
         }
 
     }
