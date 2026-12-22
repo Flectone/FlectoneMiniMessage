@@ -2,15 +2,16 @@
 
 A fast, low-allocation MiniMessage template engine and legacy color converter for Adventure 5.2+.
 
-Compiles MiniMessage strings into flat instruction lists, skips Adventure's AST and `Component.compact()` passes, and converts legacy/hex color codes in a single pass. Automatically falls back to Adventure `MiniMessage` on unsupported custom `Modifying` tags.
+Compiles MiniMessage strings into flat instruction lists, JIT-compiles hot templates into JVM hidden classes, skips Adventure's AST and `Component.compact()` passes, and converts legacy/hex color codes in a single pass. Automatically falls back to Adventure `MiniMessage` on unsupported custom `Modifying` tags.
 
 ## Features
 
-- **83%-95% faster and 79%-97% fewer heap allocations** on supported MiniMessage workloads (including 0% cache hit rates with cache thrashing), with automatic fallback to Adventure for custom `Modifying` tags.
+- **~90% faster and ~90% fewer heap allocations on average** across supported MiniMessage workloads (including 0% cache hit rates with cache thrashing), with automatic fallback to Adventure for custom `Modifying` tags.
+- **Multi-tier JIT compiler**: compiles hot templates in the background via Janino into JVM hidden classes (`MethodHandles.Lookup.defineHiddenClassWithClassData`) with constant folding for static templates, speculative guards, and automatic deoptimization on polymorphic tag changes. Works on pure JREs without `javac`.
 - **Adventure 5.2 compatible**: colors, hex, decorations, `<reset>`, `<br>`, `<gradient>`, `<rainbow>`, `<pride>`, `<transition>`, `<click>`, `<hover>` (including nested), `<insert>`, `<font>`, `<shadow>`, `PreProcess`, `Inserting`, escaping, and quoting.
 - **Single-pass `LegacyColorConverter`**: converts `&a`, `§c`, `&k-&o`, `&r`, `\&`, `&&`, `&#RRGGBB`, Bungee `&x&R&R&G&G&B&B`, `<##RRGGBB>`, standalone `#RRGGBB`, and CMI `{#RRGGBB}` in one loop without regexes, with smart `FAST_RESET` so bold/italic never leak across colors, and zero allocations when nothing changes.
 - **Recursive `ComponentConverter`**: cleans up foreign `Component` trees (including `TranslatableComponent` arguments and `HoverEvent.showText`) that still contain raw legacy codes or MiniMessage markup.
-- **Minimal dependencies**: only `adventure-api` and `adventure-text-minimessage`. No Guava, no Caffeine, no `synchronized` locks.
+- **Minimal dependencies**: only `adventure-api`, `adventure-text-minimessage`, and `janino`. No Guava, no Caffeine, no `synchronized` locks.
 
 ## Benchmarks
 
@@ -28,22 +29,25 @@ Measured with **JMH 1.37** (`Mode.AverageTime`, `-prof gc`, 2 forks, 3 warmup + 
 
 | Scenario | Adventure 5.2.0 (ns/op) | FlectoneMM (ns/op) | CPU Diff | Adventure 5.2.0 (B/op) | FlectoneMM (B/op) | Memory Diff |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Chat template (cached, same resolver) | 22,665 ns | 1,076 ns | **-95.3%** | 76,448 B | 3,368 B | **-95.6%** |
-| Simple styled chat (cached) | 2,749 ns | 158 ns | **-94.2%** | 9,616 B | 1,304 B | **-86.4%** |
-| Gradient + bold + emoji (cached) | 4,946 ns | 748 ns | **-84.9%** | 22,824 B | 4,760 B | **-79.1%** |
-| Legacy + hex + MiniMessage (cached) | 6,919 ns | 978 ns | **-85.9%** | 24,576 B | 3,896 B | **-84.1%** |
-| Unique plain text (0% cache hit) | 541 ns | 41 ns | **-92.4%** | 3,160 B | 88 B | **-97.2%** |
-| Unique tagged (0% cache, thrashing) | 5,154 ns | 854 ns | **-83.4%** | 19,500 B | 3,740 B | **-80.8%** |
-| Fallback: Modifying tag (cached) | 2,818 ns | 3,574 ns | **+26.8%** | 10,600 B | 11,368 B | **+7.2%** |
-| Fallback: Modifying tag (0% cache) | 2,810 ns | 4,101 ns | **+45.9%** | 10,408 B | 12,820 B | **+23.2%** |
+| Chat template (cached, same resolver) | 24,313 ns | 370 ns | **-98.5%** | 78,184 B | 1,280 B | **-98.4%** |
+| Simple styled chat (cached) | 2,879 ns | 14 ns | **-99.5%** | 9,688 B | 0 B | **-100.0%** |
+| Gradient + bold + emoji (cached) | 5,137 ns | 13 ns | **-99.7%** | 22,984 B | 0 B | **-100.0%** |
+| Legacy + hex + MiniMessage (cached) | 8,160 ns | 15 ns | **-99.8%** | 25,008 B | 0 B | **-100.0%** |
+| Unique plain text (0% cache hit) | 565 ns | 51 ns | **-91.0%** | 3,160 B | 168 B | **-94.7%** |
+| Unique tagged (0% cache, thrashing) | 5,449 ns | 1,334 ns | **-75.5%** | 19,668 B | 5,368 B | **-72.7%** |
+| Fallback: Modifying tag (cached) | 2,861 ns | 2,963 ns | **+3.6%** | 10,720 B | 10,632 B | **-0.8%** |
+| Fallback: Modifying tag (0% cache) | 2,906 ns | 2,968 ns | **+2.1%** | 10,552 B | 10,576 B | **+0.2%** |
 
-- **Why it is faster:** skips Adventure's tokenizer/AST passes and `Component.compact()`, returns plain text directly, precompiles standard tags, and caches templates across repeated renders.
-- **About the fallback rows:** fallback only triggers on custom third-party `Modifying` tags, which are rare in practice. Built-in `<gradient>`, `<rainbow>`, `<pride>`, `<transition>`, as well as `Placeholder.*`, `Tag.styling`, `Tag.inserting`, and `Tag.preProcessParsed`, all run on the fast path.
+- **Why it is faster:** skips Adventure's tokenizer/AST passes and `Component.compact()`, returns plain text directly, precompiles standard tags, and JIT-compiles hot templates into specialized hidden classes (constant-folded when static).
+- **About the fallback rows:** fallback only triggers on custom third-party `Modifying` tags, which are rare in practice. Built-in `<gradient>`, `<rainbow>`, `<pride>`, `<transition>`, as well as `Placeholder.*`, `Tag.styling`, `Tag.inserting`, and `Tag.preProcessParsed`, all run on the fast path. Known modifying tags are automatically promoted to a direct guarded Adventure fallback (`FALLBACK_DIRECT`) to keep overhead near zero.
 
-Run the benchmark locally:
+Run the benchmarks locally:
 
 ```bash
-./gradlew benchmark
+./gradlew benchmark            # Core comparison benchmark (used for the charts above)
+./gradlew pulseBenchmark       # Real FlectonePulse workloads & JIT trap/deopt scenarios
+./gradlew chaosBenchmark       # Extreme & chaotic config permutations
+./gradlew userConfigsBenchmark # Real community user configs
 ```
 
 ## Installation
@@ -208,6 +212,37 @@ Extra resolver utilities included in `net.flectone.minimessage.tag`:
 - `StandardTagIndex.bundle(...)`: packs standard Adventure tags (and any overrides) into a single resolver with precomputed `EnumSet` tag ownership.
 - `LazyTagResolver`: flat array stack of resolvers that skips rebuilding a `HashMap` on every render.
 - `CachingTagResolver`: per-message cache so repeated tags like `<player_prefix>` in the same message only compute once.
+
+### 7. JIT configuration, lifecycle, and telemetry
+
+`FlectoneMiniMessage` implements `AutoCloseable`. Call `close()` on plugin reload or shutdown to detach caches, stop the background JIT worker thread, and allow generated hidden classes to be garbage-collected.
+
+Configure JIT and cache behavior with `FlectoneMiniMessageProperties` (system properties override environment variables):
+
+```java
+import net.flectone.minimessage.FlectoneMiniMessage;
+import net.flectone.minimessage.FlectoneMiniMessageProperties;
+import net.flectone.minimessage.JitMetricsSnapshot;
+
+FlectoneMiniMessageProperties props = FlectoneMiniMessageProperties.fromEnvironment()
+        .toBuilder()
+        .jitEnabled(true)
+        .jitCompileThreshold(64)
+        .build();
+
+try (FlectoneMiniMessage engine = FlectoneMiniMessage.builder().properties(props).build()) {
+    engine.deserialize("<green>Hello!");
+    JitMetricsSnapshot delta = engine.drainMetricsSnapshot();
+}
+```
+
+| System property | Environment variable | Default | Description |
+| --- | --- | ---: | --- |
+| `flectone.minimessage.jit.enabled` | `FLECTONE_MINIMESSAGE_JIT_ENABLED` | `true` | Enable or disable background JIT compilation |
+| `flectone.minimessage.jit.compile-threshold` | `FLECTONE_MINIMESSAGE_JIT_COMPILE_THRESHOLD` | `64` | Renders before enqueuing JIT compilation |
+| `flectone.minimessage.jit.max-active-classes` | `FLECTONE_MINIMESSAGE_JIT_MAX_ACTIVE_CLASSES` | `512` | Max live JIT-compiled hidden classes |
+| `flectone.minimessage.cache.template-size` | `FLECTONE_MINIMESSAGE_CACHE_TEMPLATE_SIZE` | `4096` | Bounded template cache size (`0` disables) |
+| `flectone.minimessage.metrics.enabled` | `FLECTONE_MINIMESSAGE_METRICS_ENABLED` | `true` | Enable anonymous `LongAdder` JIT telemetry |
 
 ## Testing & Verification
 
